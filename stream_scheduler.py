@@ -18,19 +18,19 @@ import sys
 import os
 
 ## HELPERS AND WRAPPERS ##
-async def category_search_autocomlete_wrapper(ctx: discord.AutocompleteContext):
+async def twitch_category_search_autocomlete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.search_twitch_categories(ctx)
     return []
 
 async def saved_categories_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
-        return await ctx.cog.get_discord_category_choices(ctx)
+        return await ctx.cog.get_saved_categories(ctx)
     return []
 
-async def viewer_segment_autocomplete_wrapper(ctx: discord.AutocompleteContext):
+async def viewer_suggestion_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
-        return await ctx.cog.viewer_segment_autocomplete(ctx)
+        return await ctx.cog.viewer_suggestion_autocomplete(ctx)
     return []
 
 def load_json(file_name: str) -> dict:
@@ -41,6 +41,25 @@ def load_json(file_name: str) -> dict:
 def save_json(file_name: str, data: dict):
     with open(f"data/{file_name}", "w") as file:
         json.dump(data, file, indent=4)
+
+def next_day_timestamp(hour: int, minute: int = 0):
+    tomorrow = datetime.now() + timedelta(days=1)
+
+    target = tomorrow.replace(
+        hour=hour,
+        minute=minute,
+        second=0,
+        microsecond=0
+    )
+
+    return int(target.timestamp())
+
+def days_since(time_stamp: int):
+    return round((int(time.time()) - time_stamp) / 86400)
+
+async def twitch_category(category_id: str) -> dict:
+    
+    ...
 
 ## CONSTANTS ##
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
@@ -103,11 +122,55 @@ class StreamScheduler(commands.Cog):
 
         self.chat_instance.start()
 
+    # Scheduler Functions
+
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
         print("### Twitch Client Ready ###")
 
     # Twithc Command Callbacks
+
+    # Auto complete functions
+    async def search_twitch_categories(self, ctx: discord.AutocompleteContext):
+        if not ctx.value:
+            return[]
+        
+        if len(ctx.value) < 5:
+            return []
+        
+        options = []
+        
+        async for category in self.twitch_client.search_categories(ctx.value, first=10):
+            options.append(
+                discord.OptionChoice(
+                    name=category.name,
+                    value=category.id
+                )
+            )
+            
+        return options
+    
+    async def get_saved_categories(self, ctx: discord.AutocompleteContext):
+        with open("data/saved_categories.json", 'r') as file:
+            game_ids: dict = json.load(file)
+        
+        return [
+            discord.OptionChoice(name=name, value=value)
+            for name, value in game_ids.items()
+            if ctx.value.lower() in name.lower()
+        ]
+
+    async def viewer_suggestion_autocomplete(self, ctx: discord.AutocompleteContext):   
+        with open("data/viewer_suggestions.json", 'r') as file:
+            suggestions: dict = json.load(file)
+        
+        return [
+            discord.OptionChoice(name=game_name, value=suggestion_data["category"])
+            for game_name, suggestion_data in suggestions["suggestions"].items()
+            if ctx.value.lower() in game_name.lower()
+        ]
+
+    # Discord Commands
 
     # Discord Events
     @commands.Cog.listener()
