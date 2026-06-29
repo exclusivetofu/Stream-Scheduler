@@ -1,0 +1,48 @@
+## IMPORTS ##
+from discord.ext import commands
+import discord
+
+from pathlib import Path
+import json
+
+intents = discord.Intents.all()
+discord_client = commands.Bot(command_prefix = '*', intents = intents, status = discord.Status.online)
+
+@discord_client.event
+async def on_ready():
+    print("### Discord Client Ready ###")
+
+if __name__ == "__main__":
+    data = Path("data")
+    data.mkdir(exist_ok=True)
+
+    config_path = Path("data/config.json")
+
+    if not config_path.exists():
+
+        print("config.json is not present, creating new file\n")
+
+        print("1. Go to https://discord.com/developers/applications/")
+        print("2. Create a new application and give it a name")
+        print("3. Click on the Bot tab, click Reset Token, and copy the new token it gives you")
+        discord_token = input("4. Paste the token here: ")
+
+        new_config = {
+            "discord" :
+            {
+                "token": discord_token,
+                "alerts_channel": None,
+                "setup_channel": None
+            }
+        }
+
+        with config_path.open("w") as file:
+            json.dump(new_config, file, indent=4)
+
+    with config_path.open("r") as file:
+        config_data = json.load(file)
+
+    from stream_scheduler import StreamScheduler
+    discord_client.add_cog(StreamScheduler(discord_client))
+
+    discord_client.run(config_data["discord"]["token"])

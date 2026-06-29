@@ -1,10 +1,10 @@
-
 ## IMPORTS ##
 from discord.ext import tasks, commands
 import discord
 
+from twitchAPI.chat import Chat, EventData, ChatMessage, ChatSub, ChatCommand
 from twitchAPI.oauth import UserAuthenticationStorageHelper
-from twitchAPI.type import AuthScope
+from twitchAPI.type import AuthScope, ChatEvent
 from twitchAPI.twitch import Twitch
 from twitchAPI.helper import first
 
@@ -16,7 +16,7 @@ import json
 import time
 import os
 
-## HELPERS ADN WRAPPERS ##
+## HELPERS AND WRAPPERS ##
 async def category_search_autocomlete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.search_twitch_categories(ctx)
@@ -32,24 +32,83 @@ async def viewer_segment_autocomplete_wrapper(ctx: discord.AutocompleteContext):
         return await ctx.cog.viewer_segment_autocomplete(ctx)
     return []
 
-def check_json(path: Path, default: dict):
-    if not path.exists():
-        with path.open("w") as file:
-            json.dump(default, file, indent=4)
+def load_json(file_name: str) -> dict:
+    with open(f"data/{file_name}", "r") as file:
+        data = json.load(file)
+    return data
+
+def save_json(file_name: str, data: dict):
+    with open(f"data/{file_name}", "w") as file:
+        json.dump(data, file, indent=4)
 
 ## CONSTANTS ##
-
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
               AuthScope.CHANNEL_EDIT_COMMERCIAL]
 
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
-        config = Path("cache")
-        config.mkdir(exist_ok=True)
+        self.cache_path = Path("cache")
+        self.cache_path.mkdir(exist_ok=True)
         
         self.discord_client = discord_client
         self.twitch_client = None
+        self.chat_instance = None
 
+        self.config = load_json("config.json")
 
+    def twitch_setup(self):
+        print("There is no Twitch data in config file, making new data.\n")
+        print("1. Visit dev.twitch.tv and login with your Twitch account")
+        print("2. Click Create an Application")
+        print("3. Give it a name ( This will not be the name of your application that shows up in chat )")
+        print("4. In the OAuth Redirect URLs enter http://localhost:17563 ( Do not click Add )")
+        print("5. For Category, choose Chat Bot")
+        print("6. For Client Type select Confedential")
+        print("7. Click Create and you should be redirected to the Console page")
+        print("8. Click Manage on the application that you just created")
+        print("9. Copy the Client ID")
+        client_id = input("10. Paste the Client ID here: ")
+        print("11. Click New Secret ( If you are asked if you are sure you want to do so click OK )")
+        print("12. Copy the Client Secret")
+        client_secret = input("13. Paste the Client Secret here: ")
+        channel_name = input("14. Enter the name of your twitch channel here ( the name that apprears in twitch.tv/yourchannelname ): ")
 
+        channel_name = channel_name.lower().replace(" ", "")
+       
+        twitch_config = {
+            "twitch":{
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "channel_name": channel_name,
+                "broadcaster_id": None
+            }
+        }
+
+        self.config.update(twitch_config)
+
+        save_json("config.json", self.config)
     
+    async def twitch_login(self):
+        self.twitch_client = await Twitch(self.config["twitch"]["client_id"], self.config["twitch"]["client_secret"])
+        
+        helper = UserAuthenticationStorageHelper(self.twitch_client, AUTH_SCOPE, storage_path="data/twitch_user_token.json")
+        await helper.bind()
+
+        self.chat_instance = await Chat(self.twitch_client)
+        self.chat_instance.register_event(ChatEvent.READY, self.twitch_ready)
+
+        self.chat_instance.start()
+
+    # Twitlienh Callbacks
+    async def twitch_ready(self, ready_event: EventData):
+        print("### Twitch Client Ready ###")
+
+    # Discord Events
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if "twitch" not in self.config:
+            self.twitch_setup()
+
+        await self.twitch_login()
+
+    # Background Task Loops
