@@ -4,6 +4,7 @@ import discord
 
 from pathlib import Path
 import json
+import sys
 
 intents = discord.Intents.all()
 discord_client = commands.Bot(command_prefix = '*', intents = intents, status = discord.Status.online)
@@ -45,4 +46,8 @@ if __name__ == "__main__":
     from stream_scheduler import StreamScheduler
     discord_client.add_cog(StreamScheduler(discord_client))
 
-    discord_client.run(config_data["discord"]["token"])
+    try:
+        discord_client.run(config_data["discord"]["token"])
+    except Exception as e:
+        print(f"Error logging into discord client. Was the token entered correctly. E000\n{e}")
+        sys.exit(1)

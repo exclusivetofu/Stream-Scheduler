@@ -14,6 +14,7 @@ import requests
 import random
 import json
 import time
+import sys
 import os
 
 ## HELPERS AND WRAPPERS ##
@@ -88,20 +89,25 @@ class StreamScheduler(commands.Cog):
 
         save_json("config.json", self.config)
     
-    async def twitch_login(self):
-        self.twitch_client = await Twitch(self.config["twitch"]["client_id"], self.config["twitch"]["client_secret"])
-        
-        helper = UserAuthenticationStorageHelper(self.twitch_client, AUTH_SCOPE, storage_path="data/twitch_user_token.json")
-        await helper.bind()
+    async def twitch_login(self): 
+        try:
+            self.twitch_client = await Twitch(self.config["twitch"]["client_id"], self.config["twitch"]["client_secret"])
+            helper = UserAuthenticationStorageHelper(self.twitch_client, AUTH_SCOPE, storage_path="data/twitch_user_token.json")
+            await helper.bind()
+        except Exception as e:
+            print(f"Error logging into Twitch client. Were the Client ID and Secret entered correctly. E001\n{e}")
+            sys.exit(1)
 
         self.chat_instance = await Chat(self.twitch_client)
         self.chat_instance.register_event(ChatEvent.READY, self.twitch_ready)
 
         self.chat_instance.start()
 
-    # Twitlienh Callbacks
+    # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
         print("### Twitch Client Ready ###")
+
+    # Twithc Command Callbacks
 
     # Discord Events
     @commands.Cog.listener()
