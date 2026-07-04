@@ -42,6 +42,14 @@ def save_json(file_name: str, data: dict):
     with open(f"data/{file_name}", "w") as file:
         json.dump(data, file, indent=4)
 
+def ensure_json(file_name: str, default_data: dict = {}):
+    
+    path = Path(f"data/{file_name}")
+
+    if not path.exists():
+        save_json(file_name, default_data)
+    ...
+
 def next_day_timestamp(hour: int, minute: int = 0):
     tomorrow = datetime.now() + timedelta(days=1)
 
@@ -152,8 +160,7 @@ class StreamScheduler(commands.Cog):
         return options
     
     async def get_saved_categories(self, ctx: discord.AutocompleteContext):
-        with open("data/saved_categories.json", 'r') as file:
-            game_ids: dict = json.load(file)
+        game_ids: dict = load_json("saved_categories.json")
         
         return [
             discord.OptionChoice(name=name, value=value)
@@ -162,8 +169,7 @@ class StreamScheduler(commands.Cog):
         ]
 
     async def viewer_suggestion_autocomplete(self, ctx: discord.AutocompleteContext):   
-        with open("data/viewer_suggestions.json", 'r') as file:
-            suggestions: dict = json.load(file)
+        suggestions: dict = load_json("viewer_suggestions.json")
         
         return [
             discord.OptionChoice(name=game_name, value=suggestion_data["category"])
@@ -176,13 +182,7 @@ class StreamScheduler(commands.Cog):
     # Discord Events
     @commands.Cog.listener()
     async def on_ready(self):
-        
-        config_path = Path("data/config.json")
-        if not config_path.exists():
-            empty_config = {}
-
-            save_json("config.json", empty_config)
-
+        ensure_json("config.json")
         self.config = load_json("config.json")
 
         if "twitch" not in self.config:
