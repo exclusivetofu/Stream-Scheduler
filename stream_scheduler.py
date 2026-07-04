@@ -57,7 +57,7 @@ def next_day_timestamp(hour: int, minute: int = 0):
 def days_since(time_stamp: int):
     return round((int(time.time()) - time_stamp) / 86400)
 
-async def twitch_category(category_id: str) -> dict:
+async def get_twitch_category_data(category_id: str) -> dict:
     
     ...
 
@@ -69,12 +69,13 @@ class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
         self.cache_path = Path("cache")
         self.cache_path.mkdir(exist_ok=True)
+
+        data = Path("data")
+        data.mkdir(exist_ok=True)
         
         self.discord_client = discord_client
         self.twitch_client = None
         self.chat_instance = None
-
-        self.config = load_json("config.json")
 
     def twitch_setup(self):
         print("There is no Twitch data in config file, making new data.\n")
@@ -175,6 +176,15 @@ class StreamScheduler(commands.Cog):
     # Discord Events
     @commands.Cog.listener()
     async def on_ready(self):
+        
+        config_path = Path("data/config.json")
+        if not config_path.exists():
+            empty_config = {}
+
+            save_json("config.json", empty_config)
+
+        self.config = load_json("config.json")
+
         if "twitch" not in self.config:
             self.twitch_setup()
 
