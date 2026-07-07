@@ -20,17 +20,12 @@ import os
 ## HELPERS AND WRAPPERS ##
 async def twitch_category_search_autocomlete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
-        return await ctx.cog.search_twitch_categories(ctx)
+        return await ctx.cog.twitch_category_search_autocomlete(ctx)
     return []
 
 async def saved_categories_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.get_saved_categories(ctx)
-    return []
-
-async def viewer_suggestion_autocomplete_wrapper(ctx: discord.AutocompleteContext):
-    if ctx.cog:
-        return await ctx.cog.viewer_suggestion_autocomplete(ctx)
     return []
 
 def load_json(file_name: str) -> dict:
@@ -92,7 +87,7 @@ class StreamScheduler(commands.Cog):
         data.mkdir(exist_ok=True)
         
         self.discord_client = discord_client
-        self.twitch_client = None
+        self.twitch_client: Twitch = None
         self.chat_instance = None
 
     def twitch_setup(self):
@@ -161,7 +156,6 @@ class StreamScheduler(commands.Cog):
                 
         save_json("stream_plan.json", default_stream_plan)
 
-
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
         print("### Twitch Client Ready ###")
@@ -169,7 +163,7 @@ class StreamScheduler(commands.Cog):
     # Twithc Command Callbacks
 
     # Auto complete functions
-    async def search_twitch_categories(self, ctx: discord.AutocompleteContext):
+    async def twitch_category_search_autocomlete (self, ctx: discord.AutocompleteContext):
         if not ctx.value:
             return[]
         
@@ -195,15 +189,6 @@ class StreamScheduler(commands.Cog):
             discord.OptionChoice(name=name, value=value)
             for name, value in game_ids.items()
             if ctx.value.lower() in name.lower()
-        ]
-
-    async def viewer_suggestion_autocomplete(self, ctx: discord.AutocompleteContext):   
-        suggestions: dict = load_json("viewer_suggestions.json")
-        
-        return [
-            discord.OptionChoice(name=game_name, value=suggestion_data["category"])
-            for game_name, suggestion_data in suggestions["suggestions"].items()
-            if ctx.value.lower() in game_name.lower()
         ]
 
     # Discord Commands
@@ -241,7 +226,7 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option( int, "Length of the ad break", required = True, choices = [30, 60, 90, 120, 150, 180])):
+    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option( int, "Length of the ad break", required=True, choices=[30, 60, 90, 120, 150, 180])):
         await ctx.defer()
         
         self.config["scheduler"]["ad_break_length"] = length
@@ -258,6 +243,37 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond(f"The scheduler will wait {days} days before a game will be automatically scheduled for a stream")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def save_category(self, ctx: discord.ApplicationContext, search: discord.commands.Option(str, autocomplete=twitch_category_search_autocomlete_wrapper, required=True)):
+        await ctx.defer()
+
+        game_data = await first(self.twitch_client.get_games(game_ids=[search]))
+
+        saved_categories = load_json("saved_categories.json")
+
+        if game_data.name in saved_categories:
+            return await ctx.respond(f"{game_data.name} is already saved")
+        
+        saved_game = {
+            f"{game_data.name}":{
+                "category_id": game_data.id,
+                "last_title_used": None,
+                "last_played_on_stream": 1777622400
+            }
+        }
+        
+        saved_categories.update(saved_game)
+
+        save_json("saved_categories.json", saved_categories)
+
+        embed = discord.Embed(title="Saved Game to List")
+        embed.add_field(name="Title", value = game_data.name)
+        embed.add_field(name="Twitch ID", value = game_data.id, inline=False)
+        embed.set_image(url=game_data.box_art_url.replace("{width}", "300").replace("{height}", "400"))
+        
+        await ctx.respond(embed=embed)
 
     # Discord Events
     @commands.Cog.listener()
@@ -281,6 +297,8 @@ class StreamScheduler(commands.Cog):
             print("### Scheduler ready for setup ###")
             print("In your Discord server, go to the channel you want to setup the bot and where it " \
             "sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
+
+        ensure_json("saved_categories.json")
 
         await self.twitch_login()
 
