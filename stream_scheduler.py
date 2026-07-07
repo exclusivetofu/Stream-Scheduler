@@ -142,6 +142,25 @@ class StreamScheduler(commands.Cog):
         self.chat_instance.start()
 
     # Scheduler Functions
+    def make_empty_schedule(self):
+        default_stream_plan = {
+                "time": None
+            }
+
+        segment_to_make = 1
+
+        while segment_to_make <= self.config["scheduler"]["stream_segments"]:
+            segment ={
+                f"segment{segment_to_make}":{
+                    "title": None,
+                    "category": None
+                }
+            }
+            default_stream_plan.update(segment)
+            segment_to_make += 1
+                
+        save_json("stream_plan.json", default_stream_plan)
+
 
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
@@ -216,6 +235,8 @@ class StreamScheduler(commands.Cog):
         self.config["scheduler"]["stream_segments"] = segments
         save_json("config.json", self.config)
 
+        self.make_empty_schedule()
+
         await ctx.respond(f"Scheduled streams are now {segments} segments long")
 
     @commands.slash_command()
@@ -230,7 +251,7 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_game_cool_down_days(self, ctx: discord.ApplicationContext, days: int):
+    async def set_game_cooldown_days(self, ctx: discord.ApplicationContext, days: int):
         await ctx.defer()
 
         self.config["scheduler"]["game_cooldown_days"] = days
@@ -255,23 +276,7 @@ class StreamScheduler(commands.Cog):
         stream_plan = load_json("stream_plan.json")
 
         if not stream_plan:
-            default_stream_plan = {
-                "time": None
-            }
-
-            segment_to_make = 1
-
-            while segment_to_make <= self.config["scheduler"]["stream_segments"]:
-                segment ={
-                    f"segment{segment_to_make}":{
-                        "title": None,
-                        "category": None
-                    }
-                }
-                default_stream_plan.update(segment)
-                segment_to_make += 1
-                
-            save_json("stream_plan.json", default_stream_plan)
+            self.make_empty_schedule()
 
             print("### Scheduler ready for setup ###")
             print("In your Discord server, go to the channel you want to setup the bot and where it " \
