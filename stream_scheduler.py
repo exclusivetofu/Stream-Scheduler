@@ -208,6 +208,36 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond(f"Set the alerts channel to {channel.name}")
 
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_stream_segments(self, ctx: discord.ApplicationContext, segments: int):
+        await ctx.defer()
+
+        self.config["scheduler"]["stream_segments"] = segments
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Scheduled streams are now {segments} segments long")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option( int, "Length of the ad break", required = True, choices = [30, 60, 90, 120, 150, 180])):
+        await ctx.defer()
+        
+        self.config["scheduler"]["ad_break_length"] = length
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Ad breaks between segments will be {length} seconds long")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_game_cool_down_days(self, ctx: discord.ApplicationContext, days: int):
+        await ctx.defer()
+
+        self.config["scheduler"]["game_cooldown_days"] = days
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"The scheduler will wait {days} days before a game will be automatically scheduled for a stream")
+
     # Discord Events
     @commands.Cog.listener()
     async def on_ready(self):
@@ -244,7 +274,8 @@ class StreamScheduler(commands.Cog):
             save_json("stream_plan.json", default_stream_plan)
 
             print("### Scheduler ready for setup ###")
-            print("In your Discord server, go to the channel you want to setup the bot and where it sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
+            print("In your Discord server, go to the channel you want to setup the bot and where it " \
+            "sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
 
         await self.twitch_login()
 
