@@ -77,7 +77,9 @@ DEFAULT_SCHEDULER_CONFIG ={
     "scheduler":{
     "stream_segments": 3,
     "ad_break_length": 120,
-    "game_cooldown_days": 3
+    "game_cooldown_days": 3,
+    "alerts_channel": None,
+    "setup_channel": None
     }
 }
 
@@ -186,6 +188,25 @@ class StreamScheduler(commands.Cog):
         ]
 
     # Discord Commands
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_bot_channel(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        self.config["scheduler"]["setup_channel"] = ctx.channel_id
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Set setup channel to {ctx.channel.name}")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_alerts_channel(self, ctx: discord.ApplicationContext, channel: discord.TextChannel):
+        await ctx.defer()
+
+        self.config["scheduler"]["alerts_channel"] = channel.id
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Set the alerts channel to {channel.name}")
 
     # Discord Events
     @commands.Cog.listener()
@@ -221,7 +242,10 @@ class StreamScheduler(commands.Cog):
                 segment_to_make += 1
                 
             save_json("stream_plan.json", default_stream_plan)
-            
+
+            print("### Scheduler ready for setup ###")
+            print("In your Discord server, go to the channel you want to setup the bot and where it sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
+
         await self.twitch_login()
 
     # Background Task Loops

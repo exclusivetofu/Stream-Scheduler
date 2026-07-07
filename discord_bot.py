@@ -11,6 +11,7 @@ discord_client = commands.Bot(command_prefix = '*', intents = intents, status = 
 
 @discord_client.event
 async def on_ready():
+    await discord_client.sync_commands()
     print("### Discord Client Ready ###")
 
 if __name__ == "__main__":
@@ -31,9 +32,7 @@ if __name__ == "__main__":
         new_config = {
             "discord" :
             {
-                "token": discord_token,
-                "alerts_channel": None,
-                "setup_channel": None
+                "token": discord_token
             }
         }
 
