@@ -73,6 +73,14 @@ async def get_twitch_category_data(category_id: str) -> dict:
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
               AuthScope.CHANNEL_EDIT_COMMERCIAL]
 
+DEFAULT_SCHEDULER_CONFIG ={
+    "scheduler":{
+    "stream_segments": 3,
+    "ad_break_length": 120,
+    "game_cooldown_days": 3
+    }
+}
+
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
         self.cache_path = Path("cache")
@@ -188,6 +196,32 @@ class StreamScheduler(commands.Cog):
         if "twitch" not in self.config:
             self.twitch_setup()
 
+        if "scheduler" not in self.config:
+            self.config.update(DEFAULT_SCHEDULER_CONFIG)
+            save_json("config.json", self.config)
+
+        ensure_json("stream_plan.json")
+        stream_plan = load_json("stream_plan.json")
+
+        if not stream_plan:
+            default_stream_plan = {
+                "time": None
+            }
+
+            segment_to_make = 1
+
+            while segment_to_make <= self.config["scheduler"]["stream_segments"]:
+                segment ={
+                    f"segment{segment_to_make}":{
+                        "title": None,
+                        "category": None
+                    }
+                }
+                default_stream_plan.update(segment)
+                segment_to_make += 1
+                
+            save_json("stream_plan.json", default_stream_plan)
+            
         await self.twitch_login()
 
     # Background Task Loops
