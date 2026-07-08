@@ -60,21 +60,19 @@ def next_day_timestamp(hour: int, minute: int = 0):
 def days_since(time_stamp: int):
     return round((int(time.time()) - time_stamp) / 86400)
 
-async def get_twitch_category_data(category_id: str) -> dict:
-    
-    ...
-
 ## CONSTANTS ##
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
               AuthScope.CHANNEL_EDIT_COMMERCIAL]
 
 DEFAULT_SCHEDULER_CONFIG ={
     "scheduler":{
-    "stream_segments": 3,
-    "ad_break_length": 120,
-    "game_cooldown_days": 3,
-    "alerts_channel": None,
-    "setup_channel": None
+        "stream_segments": 3,
+        "ad_break_length": 120,
+        "game_cooldown_days": 3,
+        "alerts_channel": None,
+        "setup_channel": None,
+        "stream_time_hour": 12,
+        "stream_time_minute": 30
     }
 }
 
@@ -136,7 +134,36 @@ class StreamScheduler(commands.Cog):
 
         self.chat_instance.start()
 
+    async def get_box_art(self, category_ids: list):
+        files = []
+        for category in category_ids:
+            image_path = self.cache_path / f"{category}.jpg"
+
+            if not image_path.exists():
+                game_data = await first(self.twitch_client.get_games(game_ids=[category]))
+                image_data = requests.get(game_data.box_art_url.replace("{width}", "300").replace("{height}", "400")).content
+                with open(image_path, "wb") as file:
+                    file.write(image_data)
+
+            file = discord.File(image_path)
+            files.append(file)
+
+        return files
+
     # Scheduler Functions
+    def choose_games(self):
+        current_time = int(time.time())
+        saved_categories = load_json("saved_categories.json")
+
+        eligible = [
+            category
+            for category in list(saved_categories.keys())
+            if days_since(saved_categories[category]["last_played_on_stream"]) >= self.config["scheduler"]["game_cooldown_days"]
+        ]
+
+        games_selection= random.sample(eligible, self.config["scheduler"]["stream_segments"])
+        return games_selection
+
     def make_empty_schedule(self):
         default_stream_plan = {
                 "time": None
@@ -156,10 +183,47 @@ class StreamScheduler(commands.Cog):
                 
         save_json("stream_plan.json", default_stream_plan)
 
+    async def build_schedule(self):
+        games = self.choose_games()
+        
+        saved_categories = load_json("saved_categories.json")
+        stream_plan = load_json("stream_plan.json")
+
+        stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
+        stream_plan["time"] = stream_time
+
+        segment_to_plan = 1
+        while segment_to_plan <= self.config["scheduler"]["stream_segments"]:
+            stream_plan[f"segment{segment_to_plan}"]["category"] = games[segment_to_plan-1]
+            stream_plan[f"segment{segment_to_plan}"]["title"] = saved_categories[games[segment_to_plan-1]]["last_title_used"]
+            
+            segment_to_plan += 1
+
+        save_json("stream_plan.json", stream_plan)
+
+        files = await self.get_box_art(games)
+
+        message = f"Here is the suggested stream for <t:{stream_time}:F>:\n\n"
+
+        segment = 1
+
+        while segment <= self.config["scheduler"]["stream_segments"]:
+            category_id = stream_plan[f"segment{segment}"]["category"]
+            game_name = saved_categories[category_id]["game_name"]
+            title = saved_categories[category_id]["last_title_used"]
+
+            message += f'Segment {segment}: {game_name} \n'
+            message += f"Title of stream: {title}\n"
+
+            segment += 1
+
+        channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
+        await channel.send(content=message, files=files)
+
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
         print("### Twitch Client Ready ###")
-
+    
     # Twithc Command Callbacks
 
     # Auto complete functions
@@ -226,7 +290,7 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option( int, "Length of the ad break", required=True, choices=[30, 60, 90, 120, 150, 180])):
+    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option(int, "Length of the ad break", required=True, choices=[30, 60, 90, 120, 150, 180])):
         await ctx.defer()
         
         self.config["scheduler"]["ad_break_length"] = length
@@ -257,8 +321,8 @@ class StreamScheduler(commands.Cog):
             return await ctx.respond(f"{game_data.name} is already saved")
         
         saved_game = {
-            f"{game_data.name}":{
-                "category_id": game_data.id,
+            f"{game_data.id}":{
+                "game_name": game_data.name,
                 "last_title_used": None,
                 "last_played_on_stream": 1777622400
             }
@@ -274,6 +338,28 @@ class StreamScheduler(commands.Cog):
         embed.set_image(url=game_data.box_art_url.replace("{width}", "300").replace("{height}", "400"))
         
         await ctx.respond(embed=embed)
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_stream_time(self, ctx: discord.ApplicationContext, hour: discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 24)"), minute: discord.commands.Option(int, required=True, choices=[0, 15, 30, 45])):
+        await ctx.defer()
+
+        self.config["scheduler"]["stream_time_hour"] = hour
+        self.config["scheduler"]["stream_time_minute"] = minute
+
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Scheduled stream will go live at {hour}:{minute}")
+        ...
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def trigger_build_schedule(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+        
+        await self.build_schedule()
+
+        await ctx.respond("Planning schedule...")
 
     # Discord Events
     @commands.Cog.listener()
