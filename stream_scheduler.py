@@ -301,6 +301,8 @@ class StreamScheduler(commands.Cog):
         self.config["scheduler"]["setup_channel"] = ctx.channel_id
         save_json("config.json", self.config)
 
+        embed = self.make_config_display_embed()
+
         await ctx.respond(f"Set setup channel to {ctx.channel.name}")
 
     @commands.slash_command()
