@@ -158,6 +158,22 @@ class StreamScheduler(commands.Cog):
 
         return files
 
+    def make_config_display_embed(self):
+        embed = discord.Embed(title="Scheduler Configuration Display")
+
+        embed.add_field(name="Default Stream Time (/command_name)", value=f'{self.config["scheduler"]["stream_time_hour"]}:{self.config["scheduler"]["stream_time_minute"]}')
+
+        embed.add_field(name="Stream Segments (/command_name)", value=self.config["scheduler"]["stream_segments"])
+        embed.add_field(name="Ad Break Length (in seconds) (/command_name)", value=self.config["scheduler"]["ad_break_length"])
+
+        embed.add_field(name="Game Cooldown Days (/command_name)", value=self.config["scheduler"]["game_cooldown_days"], inline=False)
+        embed.add_field(name="Timezone of Broadcasts (/command_name)", value=self.config["scheduler"]["timezone_of_broadcasts"])
+
+        embed.add_field(name="Stream Announcment Channel (/command_name)", value=f'<#{self.config["scheduler"]["alerts_channel"]}>', inline=False)
+        embed.add_field(name="Scheduler Channel(/command_name)", value=f'<#{self.config["scheduler"]["setup_channel"]}>')
+
+        return embed
+
     # Scheduler Functions
     def choose_games(self):
         current_time = int(time.time())
@@ -393,18 +409,7 @@ class StreamScheduler(commands.Cog):
     async def display_config(self, ctx: discord.ApplicationContext):
         await ctx.defer()
 
-        embed = discord.Embed(title="Scheduler Configuration Display")
-
-        embed.add_field(name="Default Stream Time (/command_name)", value=f'{self.config["scheduler"]["stream_time_hour"]}:{self.config["scheduler"]["stream_time_minute"]}')
-
-        embed.add_field(name="Stream Segments (/command_name)", value=self.config["scheduler"]["stream_segments"])
-        embed.add_field(name="Ad Break Length (in seconds) (/command_name)", value=self.config["scheduler"]["ad_break_length"])
-
-        embed.add_field(name="Game Cooldown Days (/command_name)", value=self.config["scheduler"]["game_cooldown_days"], inline=False)
-        embed.add_field(name="Timezone of Broadcasts (/command_name)", value=self.config["scheduler"]["timezone_of_broadcasts"])
-
-        embed.add_field(name="Stream Announcment Channel (/command_name)", value=f'<#{self.config["scheduler"]["alerts_channel"]}>', inline=False)
-        embed.add_field(name="Scheduler Channel(/command_name)", value=f'<#{self.config["scheduler"]["setup_channel"]}>')
+        embed = self.make_config_display_embed()
 
         await ctx.respond(embed=embed)
 
