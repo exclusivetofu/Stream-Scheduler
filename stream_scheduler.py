@@ -9,6 +9,8 @@ from twitchAPI.twitch import Twitch
 from twitchAPI.helper import first
 
 from datetime import datetime, timedelta
+from zoneinfo import available_timezones
+from tzlocal import get_localzone
 from pathlib import Path
 import requests
 import random
@@ -26,6 +28,11 @@ async def twitch_category_search_autocomlete_wrapper(ctx: discord.AutocompleteCo
 async def saved_categories_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.get_saved_categories(ctx)
+    return []
+
+async def get_timezones_autocomplete_wrapper(ctx: discord.AutocompleteContext):
+    if ctx.cog:
+        return await ctx.cog.get_timezones_autocomplete(ctx)
     return []
 
 def load_json(file_name: str) -> dict:
@@ -72,7 +79,8 @@ DEFAULT_SCHEDULER_CONFIG ={
         "alerts_channel": None,
         "setup_channel": None,
         "stream_time_hour": 12,
-        "stream_time_minute": 30
+        "stream_time_minute": 30,
+        "timezone_of_broadcasts": str(get_localzone())
     }
 }
 
@@ -216,6 +224,11 @@ class StreamScheduler(commands.Cog):
             message += f"Title of stream: {title}\n"
 
             segment += 1
+        
+        stream_time = datetime.fromtimestamp
+
+        self.twitch_client.create_channel_stream_schedule_segment()
+        self.twitch_client.update_channel_stream_schedule
 
         channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
         await channel.send(content=message, files=files)
@@ -253,6 +266,14 @@ class StreamScheduler(commands.Cog):
             discord.OptionChoice(name=name, value=value)
             for name, value in game_ids.items()
             if ctx.value.lower() in name.lower()
+        ]
+
+    async def get_timezones_autocomplete(self, ctx: discord.AutocompleteContext):
+
+        return [
+            discord.OptionChoice(name=timezone, value=timezone)
+            for timezone in available_timezones()
+            if ctx.value.lower() in timezone.lower()
         ]
 
     # Discord Commands
@@ -355,6 +376,17 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond(f"Scheduled stream will go live at {hour}:{minute}")
         ...
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_timezone(self, ctx: discord.ApplicationContext,
+                           timezone = discord.commands.Option(str, required=True, description="The Time zone where the broadcasts take place in",
+                                                              autocomplete=get_timezones_autocomplete_wrapper)):
+        await ctx.defer()
+        self.config["scheduler"]["timezone_of_broadcasts"] = timezone
+        save_json("config.json", self.config)
+
+        await ctx.respond(f"Timezone of broadcasts has been set to {timezone}")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
