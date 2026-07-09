@@ -303,7 +303,7 @@ class StreamScheduler(commands.Cog):
 
         embed = self.make_config_display_embed()
 
-        await ctx.respond(f"Set setup channel to {ctx.channel.name}")
+        await ctx.respond(f"Set setup channel to {ctx.channel.name}", embed=embed)
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
