@@ -1,28 +1,12 @@
 # Python
 __pycache__/
-*.py[cod]
-*.pyo
 
 # Virtual environments
-venv/
 .venv/
-env/
 
 # macOS
 .DS_Store
 
-# IDEs
-.vscode/
-.idea/
-
-# Secrets
-dontLeak.py
-.env
-
 # Runtime files
 data/
 cache/
-*.log
-
-# Pytest
-.pytest_cache/
