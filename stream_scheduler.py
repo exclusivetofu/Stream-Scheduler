@@ -164,7 +164,7 @@ class StreamScheduler(commands.Cog):
         embed.add_field(name="Default Stream Time (/set_stream_time)", value=f'{self.config["scheduler"]["stream_time_hour"]}:{self.config["scheduler"]["stream_time_minute"]}')
 
         embed.add_field(name="Stream Segments (/set_stream_segments)", value=self.config["scheduler"]["stream_segments"])
-        embed.add_field(name="Ad Break Length (/set_ad_break_length)", value=f'self.config["scheduler"]["ad_break_length"] seconds')
+        embed.add_field(name="Ad Break Length (/set_ad_break_length)", value=f'{self.config["scheduler"]["ad_break_length"]} seconds')
 
         embed.add_field(name="Game Cooldown Days (/set_game_cooldown_days)", value=self.config["scheduler"]["game_cooldown_days"], inline=False)
         embed.add_field(name="Timezone of Broadcasts (/set_timezone)", value=self.config["scheduler"]["timezone_of_broadcasts"])
@@ -172,8 +172,8 @@ class StreamScheduler(commands.Cog):
         embed.add_field(name="Stream Announcment Channel (/set_alerts_channel)", value=f'<#{self.config["scheduler"]["alerts_channel"]}>', inline=False)
         embed.add_field(name="Scheduler Channel(/set_bot_channel)", value=f'<#{self.config["scheduler"]["setup_channel"]}>')
         
-        embed.set_footer("View this at anytime with /display_config")
-        
+        embed.set_footer(text="View this at anytime with /display_config")
+
         return embed
 
     # Scheduler Functions
