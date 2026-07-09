@@ -290,7 +290,8 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_ad_break_length(self, ctx: discord.ApplicationContext, length: discord.commands.Option(int, "Length of the ad break", required=True, choices=[30, 60, 90, 120, 150, 180])):
+    async def set_ad_break_length(self, ctx: discord.ApplicationContext, 
+                                  length = discord.commands.Option(int, "Length of the ad break", required=True, choices=[30, 60, 90, 120, 150, 180])):
         await ctx.defer()
         
         self.config["scheduler"]["ad_break_length"] = length
@@ -310,7 +311,8 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def save_category(self, ctx: discord.ApplicationContext, search: discord.commands.Option(str, autocomplete=twitch_category_search_autocomlete_wrapper, required=True)):
+    async def save_category(self, ctx: discord.ApplicationContext, 
+                            search = discord.commands.Option(str, autocomplete=twitch_category_search_autocomlete_wrapper, required=True)):
         await ctx.defer()
 
         game_data = await first(self.twitch_client.get_games(game_ids=[search]))
@@ -341,7 +343,9 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_stream_time(self, ctx: discord.ApplicationContext, hour: discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 24)"), minute: discord.commands.Option(int, required=True, choices=[0, 15, 30, 45])):
+    async def set_stream_time(self, ctx: discord.ApplicationContext, 
+                              hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 24)"), 
+                              minute = discord.commands.Option(int, required=True, choices=[0, 15, 30, 45])):
         await ctx.defer()
 
         self.config["scheduler"]["stream_time_hour"] = hour
