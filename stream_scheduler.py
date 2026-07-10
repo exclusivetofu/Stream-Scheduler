@@ -2,6 +2,7 @@
 from discord.ext import tasks, commands
 import discord
 
+from twitchAPI.object.api import ChannelStreamSchedule, ChannelStreamScheduleSegment
 from twitchAPI.chat import Chat, EventData, ChatMessage, ChatSub, ChatCommand
 from twitchAPI.oauth import UserAuthenticationStorageHelper
 from twitchAPI.type import AuthScope, ChatEvent
@@ -33,6 +34,12 @@ async def saved_categories_autocomplete_wrapper(ctx: discord.AutocompleteContext
 async def get_timezones_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.get_timezones_autocomplete(ctx)
+    return []
+
+async def get_segments_autocomplete_wrapper(ctx: discord.AutocompleteContext):
+    if ctx.cog:
+        return await ctx.cog.get_segments_autocomplete(ctx)
+    
     return []
 
 def load_json(file_name: str) -> dict:
@@ -67,13 +74,21 @@ def next_day_timestamp(hour: int, minute: int = 0):
 def days_since(time_stamp: int):
     return round((int(time.time()) - time_stamp) / 86400)
 
+def truncate_title(title: str, max_length: int = 50) -> str:
+    return (
+        title
+        if len(title) <= max_length
+        else title[:max_length - 3] + "..."
+    )
+
 ## CONSTANTS ##
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
-              AuthScope.CHANNEL_EDIT_COMMERCIAL]
+              AuthScope.CHANNEL_EDIT_COMMERCIAL, AuthScope.CHANNEL_MANAGE_SCHEDULE]
 
 DEFAULT_SCHEDULER_CONFIG ={
     "scheduler":{
         "stream_segments": 3,
+        "default_segment_durration": 120,
         "ad_break_length": 120,
         "game_cooldown_days": 3,
         "alerts_channel": None,
@@ -136,6 +151,8 @@ class StreamScheduler(commands.Cog):
         except Exception as e:
             print(f"Error logging into Twitch client. Were the Client ID and Secret entered correctly. E001\n{e}")
             sys.exit(1)
+
+        self.broadcaster = await first(self.twitch_client.get_users(logins=[self.config["twitch"]["channel_name"]]))
 
         self.chat_instance = await Chat(self.twitch_client)
         self.chat_instance.register_event(ChatEvent.READY, self.twitch_ready)
@@ -201,7 +218,9 @@ class StreamScheduler(commands.Cog):
             segment ={
                 f"segment{segment_to_make}":{
                     "title": None,
-                    "category": None
+                    "category": None,
+                    "durration": None,
+                    "segment_id": None
                 }
             }
             default_stream_plan.update(segment)
@@ -216,37 +235,48 @@ class StreamScheduler(commands.Cog):
         stream_plan = load_json("stream_plan.json")
 
         stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
-        stream_plan["time"] = stream_time
-
-        segment_to_plan = 1
-        while segment_to_plan <= self.config["scheduler"]["stream_segments"]:
-            stream_plan[f"segment{segment_to_plan}"]["category"] = games[segment_to_plan-1]
-            stream_plan[f"segment{segment_to_plan}"]["title"] = saved_categories[games[segment_to_plan-1]]["last_title_used"]
-            
-            segment_to_plan += 1
-
-        save_json("stream_plan.json", stream_plan)
-
-        files = await self.get_box_art(games)
+        stream_datetime = datetime.fromtimestamp(stream_time)
 
         message = f"Here is the suggested stream for <t:{stream_time}:F>:\n\n"
-
         segment = 1
 
         while segment <= self.config["scheduler"]["stream_segments"]:
-            category_id = stream_plan[f"segment{segment}"]["category"]
+            category_id = games[segment-1]
             game_name = saved_categories[category_id]["game_name"]
             title = saved_categories[category_id]["last_title_used"]
+
+            stream_plan[f"segment{segment}"]["title"] = title
+            stream_plan[f"segment{segment}"]["category"] = category_id
+            stream_plan[f"segment{segment}"]["durration"] = self.config["scheduler"]["default_segment_durration"]
+
+            await self.twitch_client.create_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, start_time=stream_datetime,
+                                                                      timezone=self.config["scheduler"]["timezone_of_broadcasts"], is_recurring=False,
+                                                                      duration=str(self.config["scheduler"]["default_segment_durration"]),
+                                                                      category_id = category_id, title=title)
 
             message += f'Segment {segment}: {game_name} \n'
             message += f"Title of stream: {title}\n"
 
+            stream_datetime += timedelta(minutes=self.config["scheduler"]["default_segment_durration"])
             segment += 1
-        
-        stream_time = datetime.fromtimestamp
 
-        self.twitch_client.create_channel_stream_schedule_segment()
-        self.twitch_client.update_channel_stream_schedule
+            self.twitch_client.delete_channel_stream_schedule_segment
+
+        stream_datetime = datetime.fromtimestamp(stream_time)
+        twitch_schedule: ChannelStreamSchedule = await self.twitch_client.get_channel_stream_schedule(broadcaster_id=self.broadcaster.id, start_time=stream_datetime)
+
+        print(twitch_schedule.segments)
+
+        segment = 1
+
+        while segment <= self.config["scheduler"]["stream_segments"]:
+            stream_plan[f"segment{segment}"]["segment_id"] = twitch_schedule.segments[segment-1].id
+
+            segment += 1
+
+        save_json("stream_plan.json", stream_plan)
+
+        files = await self.get_box_art(games)
 
         channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
         await channel.send(content=message, files=files)
@@ -281,17 +311,32 @@ class StreamScheduler(commands.Cog):
         game_ids: dict = load_json("saved_categories.json")
         
         return [
-            discord.OptionChoice(name=name, value=value)
-            for name, value in game_ids.items()
-            if ctx.value.lower() in name.lower()
+            discord.OptionChoice(
+            name=data["game_name"],
+            value=category_id)
+
+            for category_id, data in game_ids.items()
+            if ctx.value.lower() in data["game_name"].lower()
         ]
 
     async def get_timezones_autocomplete(self, ctx: discord.AutocompleteContext):
-
         return [
             discord.OptionChoice(name=timezone, value=timezone)
             for timezone in available_timezones()
             if ctx.value.lower() in timezone.lower()
+        ]
+
+    async def get_segments_autocomplete(self, ctx: discord.AutocompleteContext):
+        stream_plan = load_json("stream_plan.json")
+        saved_categories = load_json("saved_categories.json")
+
+        return [
+            discord.OptionChoice(
+                name=f'{segment} - Game: {truncate_title(saved_categories[stream_plan[segment]["category"]]["game_name"])}',
+                value=segment)
+
+            for segment in stream_plan
+            if segment.startswith("segment")
         ]
 
     # Discord Commands
@@ -425,6 +470,40 @@ class StreamScheduler(commands.Cog):
         await self.build_schedule()
 
         await ctx.respond("Planning schedule...")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def modify_segment(self, ctx: discord.ApplicationContext,
+                             segment = discord.commands.Option(str, description="Segment to modify", required=True, autocomplete=get_segments_autocomplete_wrapper),
+                             category = discord.commands.Option(str, description="New category of the segment", required=False, autocomplete=saved_categories_autocomplete_wrapper, default=None),
+                             title = discord.commands.Option(str, description="New title of the segment", required=False, default=None)):
+        await ctx.defer()
+
+        stream_plan = load_json("stream_plan.json")
+        saved_categories = load_json("saved_categories.json")
+
+        category_id = stream_plan[segment]["category"]
+
+        if category:
+            category_id = category
+            stream_plan[segment]["category"] = category_id
+        if title:
+            stream_plan[segment]["title"] = title
+            saved_categories[category]["last_title_used"] = title
+        
+        await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], category_id=category_id, title=title)
+
+        save_json("stream_plan.json", stream_plan)
+        save_json("saved_categories.json", saved_categories)
+        
+        game_data = await first(self.twitch_client.get_games(game_ids=[category_id]))
+
+        embed = discord.Embed(title=f"{segment} Updated")
+        embed.add_field(name="Title of Stream", value = stream_plan[segment]["title"])
+        embed.add_field(name="Game Name", value = game_data.name, inline=False)
+        embed.set_image(url=game_data.box_art_url.replace("{width}", "300").replace("{height}", "400"))
+        
+        await ctx.respond(embed=embed)
 
     # Discord Events
     @commands.Cog.listener()
