@@ -228,18 +228,18 @@ class StreamScheduler(commands.Cog):
                 
         save_json("stream_plan.json", default_stream_plan)
 
-    async def build_schedule(self):
+    async def build_schedule(self, time_stamp: int):
         games = self.choose_games()
         
         saved_categories = load_json("saved_categories.json")
         stream_plan = load_json("stream_plan.json")
 
-        stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
-        stream_datetime = datetime.fromtimestamp(stream_time)
+        # stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
+        stream_datetime = datetime.fromtimestamp(time_stamp)
 
-        stream_plan["time"] = stream_time
+        stream_plan["time"] = time_stamp
 
-        message = f"Here is the suggested stream for <t:{stream_time}:F>:\n\n"
+        message = f"Here is the suggested stream for <t:{time_stamp}:F>:\n\n"
         segment = 1
 
         while segment <= self.config["scheduler"]["stream_segments"]:
@@ -264,7 +264,7 @@ class StreamScheduler(commands.Cog):
 
             self.twitch_client.delete_channel_stream_schedule_segment
 
-        stream_datetime = datetime.fromtimestamp(stream_time)
+        stream_datetime = datetime.fromtimestamp(time_stamp)
         twitch_schedule: ChannelStreamSchedule = await self.twitch_client.get_channel_stream_schedule(broadcaster_id=self.broadcaster.id, start_time=stream_datetime)
 
         print(twitch_schedule.segments)
@@ -282,14 +282,6 @@ class StreamScheduler(commands.Cog):
 
         channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
         await channel.send(content=message, files=files)
-
-    async def build_schedule_announcment(self) -> discord.Message:
-
-        message = f"Here is the scheduled stream for <t:{stream_time}:F>:\n\n"
-        segment = 1
-
-
-        ...
 
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
@@ -474,10 +466,19 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def trigger_build_schedule(self, ctx: discord.ApplicationContext):
+    async def trigger_build_schedule(self, ctx: discord.ApplicationContext, date = discord.Option(str, description="YYYY-MM-DD", required=True),
+                                     time = discord.Option(str, description="HH:MM", required=True)):
         await ctx.defer()
+
+        try:
+            date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
+        except:
+            return await ctx.respond("Failed to schedule stream. Check the date and time you entered please :/")
         
-        await self.build_schedule()
+        if date_time <= datetime.now():
+            return await ctx.respond("The date entered is in the past, scheduled streams must happen in the future")
+        
+        await self.build_schedule(int(date_time.timestamp()))
 
         await ctx.respond("Planning schedule...")
 
@@ -542,13 +543,13 @@ class StreamScheduler(commands.Cog):
                                  time = discord.Option(str, description="HH:MM", required=True)):
         await ctx.defer()
         try:
-            dt = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
+            date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
         except:
             return await ctx.respond("Failed to schedule stream. Check the date and time you entered please :/")
         
         stream_plan = load_json("stream_plan.json")
 
-        stream_plan["time"] = int(dt.timestamp())
+        stream_plan["time"] = int(date_time.timestamp())
 
         stream_datetime = datetime.fromtimestamp(stream_plan["time"])
 
@@ -561,7 +562,7 @@ class StreamScheduler(commands.Cog):
             stream_datetime += timedelta(minutes=stream_plan[f"segment{segment_index}"]["duration"])
             segment_index += 1
         
-        await ctx.respond(f"The scheduled stream will go live at\n<t:{int(dt.timestamp())}:F>")
+        await ctx.respond(f"The scheduled stream will go live at\n<t:{int(date_time.timestamp())}:F>")
 
     # Discord Events
     @commands.Cog.listener()
