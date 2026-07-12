@@ -88,7 +88,7 @@ AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
 DEFAULT_SCHEDULER_CONFIG ={
     "scheduler":{
         "stream_segments": 3,
-        "default_segment_durration": 120,
+        "default_segment_duration": 120,
         "ad_break_length": 120,
         "game_cooldown_days": 3,
         "alerts_channel": None,
@@ -159,6 +159,7 @@ class StreamScheduler(commands.Cog):
 
         self.chat_instance.start()
 
+    # Scheduler Functions
     async def get_box_art(self, category_ids: list):
         files = []
         for category in category_ids:
@@ -193,7 +194,6 @@ class StreamScheduler(commands.Cog):
 
         return embed
 
-    # Scheduler Functions
     def choose_games(self):
         current_time = int(time.time())
         saved_categories = load_json("saved_categories.json")
@@ -219,7 +219,7 @@ class StreamScheduler(commands.Cog):
                 f"segment{segment_to_make}":{
                     "title": None,
                     "category": None,
-                    "durration": None,
+                    "duration": None,
                     "segment_id": None
                 }
             }
@@ -237,6 +237,8 @@ class StreamScheduler(commands.Cog):
         stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
         stream_datetime = datetime.fromtimestamp(stream_time)
 
+        stream_plan["time"] = stream_time
+
         message = f"Here is the suggested stream for <t:{stream_time}:F>:\n\n"
         segment = 1
 
@@ -247,17 +249,17 @@ class StreamScheduler(commands.Cog):
 
             stream_plan[f"segment{segment}"]["title"] = title
             stream_plan[f"segment{segment}"]["category"] = category_id
-            stream_plan[f"segment{segment}"]["durration"] = self.config["scheduler"]["default_segment_durration"]
+            stream_plan[f"segment{segment}"]["duration"] = self.config["scheduler"]["default_segment_duration"]
 
             await self.twitch_client.create_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, start_time=stream_datetime,
                                                                       timezone=self.config["scheduler"]["timezone_of_broadcasts"], is_recurring=False,
-                                                                      duration=str(self.config["scheduler"]["default_segment_durration"]),
+                                                                      duration=str(self.config["scheduler"]["default_segment_duration"]),
                                                                       category_id = category_id, title=title)
 
             message += f'Segment {segment}: {game_name} \n'
             message += f"Title of stream: {title}\n"
 
-            stream_datetime += timedelta(minutes=self.config["scheduler"]["default_segment_durration"])
+            stream_datetime += timedelta(minutes=self.config["scheduler"]["default_segment_duration"])
             segment += 1
 
             self.twitch_client.delete_channel_stream_schedule_segment
@@ -280,6 +282,14 @@ class StreamScheduler(commands.Cog):
 
         channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
         await channel.send(content=message, files=files)
+
+    async def build_schedule_announcment(self) -> discord.Message:
+
+        message = f"Here is the scheduled stream for <t:{stream_time}:F>:\n\n"
+        segment = 1
+
+
+        ...
 
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
@@ -429,7 +439,7 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_stream_time(self, ctx: discord.ApplicationContext, 
+    async def set_default_stream_time(self, ctx: discord.ApplicationContext, 
                               hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 24)"), 
                               minute = discord.commands.Option(int, required=True, choices=[0, 15, 30, 45])):
         await ctx.defer()
@@ -475,8 +485,9 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def modify_segment(self, ctx: discord.ApplicationContext,
                              segment = discord.commands.Option(str, description="Segment to modify", required=True, autocomplete=get_segments_autocomplete_wrapper),
-                             category = discord.commands.Option(str, description="New category of the segment", required=False, autocomplete=saved_categories_autocomplete_wrapper, default=None),
-                             title = discord.commands.Option(str, description="New title of the segment", required=False, default=None)):
+                             category = discord.commands.Option(str, description="New category of the segment", required=False, autocomplete=saved_categories_autocomplete_wrapper),
+                             title = discord.commands.Option(str, description="New title of the segment", required=False, default=None),
+                             duration = discord.commands.Option(int, description="Duration of the segment in minutes", required=False, min_value=30, max_value=1380)):
         await ctx.defer()
 
         stream_plan = load_json("stream_plan.json")
@@ -487,12 +498,31 @@ class StreamScheduler(commands.Cog):
         if category:
             category_id = category
             stream_plan[segment]["category"] = category_id
+
+            await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
+                                                                                category_id=stream_plan[segment]["category"])
+
         if title:
             stream_plan[segment]["title"] = title
-            saved_categories[category]["last_title_used"] = title
-        
-        await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], category_id=category_id, title=title)
+            saved_categories[category_id]["last_title_used"] = title
 
+            await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
+                                                                                title=stream_plan[segment]["title"])
+        if duration:
+            stream_plan[segment]["duration"] = duration
+
+            stream_datetime = datetime.fromtimestamp(stream_plan["time"])
+
+            segment_index = 1
+
+            while segment_index <= self.config["scheduler"]["stream_segments"]:                                                                     
+                await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[f"segment{segment_index}"]["segment_id"], 
+                                                                                duration=str(stream_plan[f"segment{segment_index}"]["duration"]), start_time=stream_datetime)
+                
+                stream_datetime += timedelta(minutes=stream_plan[f"segment{segment_index}"]["duration"])
+                segment_index += 1
+                
+                
         save_json("stream_plan.json", stream_plan)
         save_json("saved_categories.json", saved_categories)
         
@@ -501,9 +531,37 @@ class StreamScheduler(commands.Cog):
         embed = discord.Embed(title=f"{segment} Updated")
         embed.add_field(name="Title of Stream", value = stream_plan[segment]["title"])
         embed.add_field(name="Game Name", value = game_data.name, inline=False)
+        embed.add_field(name="Duration", value=f"{stream_plan[segment]['duration']} minutes")
         embed.set_image(url=game_data.box_art_url.replace("{width}", "300").replace("{height}", "400"))
         
         await ctx.respond(embed=embed)
+    
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def change_stream_time(self, ctx: discord.ApplicationContext, date = discord.Option(str, description="YYYY-MM-DD", required=True),
+                                 time = discord.Option(str, description="HH:MM", required=True)):
+        await ctx.defer()
+        try:
+            dt = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
+        except:
+            return await ctx.respond("Failed to schedule stream. Check the date and time you entered please :/")
+        
+        stream_plan = load_json("stream_plan.json")
+
+        stream_plan["time"] = int(dt.timestamp())
+
+        stream_datetime = datetime.fromtimestamp(stream_plan["time"])
+
+        segment_index = 1
+
+        while segment_index <= self.config["scheduler"]["stream_segments"]:                                                                     
+            await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[f"segment{segment_index}"]["segment_id"], 
+                                                                            duration=str(stream_plan[f"segment{segment_index}"]["duration"]), start_time=stream_datetime)
+                
+            stream_datetime += timedelta(minutes=stream_plan[f"segment{segment_index}"]["duration"])
+            segment_index += 1
+        
+        await ctx.respond(f"The scheduled stream will go live at\n<t:{int(dt.timestamp())}:F>")
 
     # Discord Events
     @commands.Cog.listener()
