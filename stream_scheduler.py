@@ -479,8 +479,6 @@ class StreamScheduler(commands.Cog):
         self.config["scheduler"]["run_ads"] = run_ads
         save_json("config.json", self.config)
 
-
-
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
     async def set_game_cooldown_days(self, ctx: discord.ApplicationContext, days: int):
