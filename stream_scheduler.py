@@ -165,7 +165,7 @@ class StreamScheduler(commands.Cog):
         self.chat_instance.register_event(ChatEvent.READY, self.twitch_ready)
 
         self.chat_instance.register_command("as", self.advence_schedule)
-        self.chat_instance.register_command("cs", self.change_scheduler_position)
+        self.chat_instance.register_command("csp", self.change_scheduler_position)
 
         self.chat_instance.start()
     
