@@ -83,7 +83,8 @@ def truncate_title(title: str, max_length: int = 50) -> str:
 
 ## CONSTANTS ##
 AUTH_SCOPE = [AuthScope.CHAT_READ, AuthScope.CHAT_EDIT,
-              AuthScope.CHANNEL_EDIT_COMMERCIAL, AuthScope.CHANNEL_MANAGE_SCHEDULE]
+              AuthScope.CHANNEL_EDIT_COMMERCIAL, AuthScope.CHANNEL_MANAGE_SCHEDULE,
+              AuthScope.CHANNEL_MANAGE_BROADCAST]
 
 DEFAULT_SCHEDULER_CONFIG ={
     "scheduler":{
@@ -95,9 +96,12 @@ DEFAULT_SCHEDULER_CONFIG ={
         "setup_channel": None,
         "stream_time_hour": 12,
         "stream_time_minute": 30,
-        "timezone_of_broadcasts": str(get_localzone())
+        "timezone_of_broadcasts": str(get_localzone()),
+        "run_ads": False
     }
 }
+
+VALID_AD_LENGTHS = [30, 60, 90, 120, 150, 180]
 
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
@@ -110,6 +114,8 @@ class StreamScheduler(commands.Cog):
         self.discord_client = discord_client
         self.twitch_client: Twitch = None
         self.chat_instance = None
+
+        self.is_live = False
 
     def twitch_setup(self):
         print("There is no Twitch data in config file, making new data.\n")
@@ -155,11 +161,14 @@ class StreamScheduler(commands.Cog):
         self.broadcaster = await first(self.twitch_client.get_users(logins=[self.config["twitch"]["channel_name"]]))
 
         self.chat_instance = await Chat(self.twitch_client)
+
         self.chat_instance.register_event(ChatEvent.READY, self.twitch_ready)
 
-        self.chat_instance.start()
+        self.chat_instance.register_command("as", self.advence_schedule)
+        self.chat_instance.register_command("cs", self.change_scheduler_position)
 
-    # Scheduler Functions
+        self.chat_instance.start()
+    
     async def get_box_art(self, category_ids: list):
         files = []
         for category in category_ids:
@@ -194,6 +203,7 @@ class StreamScheduler(commands.Cog):
 
         return embed
 
+    # Scheduler Functions
     def choose_games(self):
         current_time = int(time.time())
         saved_categories = load_json("saved_categories.json")
@@ -209,7 +219,8 @@ class StreamScheduler(commands.Cog):
 
     def make_empty_schedule(self):
         default_stream_plan = {
-                "time": None
+                "time": None,
+                "schedule_position": None,
             }
 
         segment_to_make = 1
@@ -283,11 +294,77 @@ class StreamScheduler(commands.Cog):
         channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
         await channel.send(content=message, files=files)
 
+    async def set_schedule_position(self, position: int | None = None):
+        stream_plan = load_json("stream_plan.json")
+        stream_plan["schedule_position"] = position
+        saved_categories = load_json("saved_categories.json")
+        
+        if position is not None:
+            if not 1 <= position <= self.config["scheduler"]["stream_segments"]:
+                return f'These streams are only {self.config["scheduler"]["stream_segments"]} segments long'
+
+            await self.twitch_client.modify_channel_information(self.broadcaster.id, game_id=stream_plan[f"segment{position}"]["category"],
+                                                                title=stream_plan[f"segment{position}"]["title"])
+
+            save_json("stream_plan.json", stream_plan)
+
+            return f'Stream information updated\nTitle: {stream_plan[f"segment{position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{position}"]["category"]]["game_name"]}'
+        
+        save_json("stream_plan.json", stream_plan)
+
+    async def incremnt_schedule_position(self, ad_length: str | None = None) -> str:
+        stream_plan = load_json("stream_plan.json")
+        stream_plan["schedule_position"] += 1
+        schedule_position = stream_plan["schedule_position"]
+        saved_categories = load_json("saved_categories.json")
+
+        if schedule_position > self.config["scheduler"]["stream_segments"]:
+            return "You have reached the end of the stream schedule"
+
+        await self.twitch_client.modify_channel_information(self.broadcaster.id, game_id=stream_plan[f"segment{schedule_position}"]["category"],
+                                                            title=stream_plan[f"segment{schedule_position}"]["title"])
+        
+        save_json("stream_plan.json", stream_plan)
+
+        if ad_length:
+            if ad_length not in VALID_AD_LENGTHS:
+                return "Invalid ad break length. Must be 30, 60, 90, 120, 150, or 180"
+            
+            if self.is_live:
+                await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
+            else:
+                return "Streamer is not live"
+        else:
+            if self.is_live:
+                await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
+            else:
+                return "Streamer is not live"
+        return f'Stream information updated\nTitle: {stream_plan[f"segment{schedule_position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{schedule_position}"]["category"]]["game_name"]}'
+
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
         print("### Twitch Client Ready ###")
-    
+        await ready_event.chat.join_room(self.config["twitch"]["channel_name"])
+
     # Twithc Command Callbacks
+    async def advence_schedule(self, cmd: ChatCommand):
+        if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
+            return await cmd.reply("You need to be a mod to use this command")
+        
+        result = await self.incremnt_schedule_position()
+
+        await cmd.reply(result)
+
+    async def change_scheduler_position(self, cmd: ChatCommand):
+        if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
+            return await cmd.reply("You need to be a mod to use this command")
+        
+        if cmd.parameter:
+            result = await self.set_schedule_position(int(cmd.parameter))
+            
+            return await cmd.reply(result)
+
+        await cmd.reply(f'Please enter a segment number to jump to from 1 to {self.config["scheduler"]["stream_segments"]}')
 
     # Auto complete functions
     async def twitch_category_search_autocomlete (self, ctx: discord.AutocompleteContext):
@@ -386,6 +463,13 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond(f"Ad breaks between segments will be {length} seconds long")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_run_ads(self, ctx: discord.ApplicationContext,
+                          run_ads = discord.commands.Option(bool, required=True, choices=[True, False])):
+        self.config["scheduler"]["run_ads"] = run_ads
+        save_json("config.json", self.config)
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -591,4 +675,19 @@ class StreamScheduler(commands.Cog):
 
         await self.twitch_login()
 
+        self.live_check.start()
+
     # Background Task Loops
+    @tasks.loop(seconds=5)
+    async def live_check(self):
+        stream_data = await first(self.twitch_client.get_streams(user_id=[self.broadcaster.id]))
+
+        currently_live = stream_data is not None
+
+        if currently_live != self.is_live:
+            self.is_live = currently_live
+
+            if currently_live:
+                await self.set_schedule_position(1)
+            else:
+                await self.set_schedule_position(None)
