@@ -331,12 +331,18 @@ class StreamScheduler(commands.Cog):
                 return "Invalid ad break length. Must be 30, 60, 90, 120, 150, or 180"
             
             if self.is_live:
-                await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
+                if self.config["scheduer"]["run_ads"]:
+                    await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
+                else:
+                    return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
         else:
             if self.is_live:
-                await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
+                if self.config["scheduer"]["run_ads"]:
+                    await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
+                else:
+                    return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
         return f'Stream information updated\nTitle: {stream_plan[f"segment{schedule_position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{schedule_position}"]["category"]]["game_name"]}'
@@ -468,8 +474,12 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def set_run_ads(self, ctx: discord.ApplicationContext,
                           run_ads = discord.commands.Option(bool, required=True, choices=[True, False])):
+        await ctx.defer()
+
         self.config["scheduler"]["run_ads"] = run_ads
         save_json("config.json", self.config)
+
+
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
