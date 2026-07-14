@@ -273,8 +273,6 @@ class StreamScheduler(commands.Cog):
             stream_datetime += timedelta(minutes=self.config["scheduler"]["default_segment_duration"])
             segment += 1
 
-            self.twitch_client.delete_channel_stream_schedule_segment
-
         stream_datetime = datetime.fromtimestamp(time_stamp)
         twitch_schedule: ChannelStreamSchedule = await self.twitch_client.get_channel_stream_schedule(broadcaster_id=self.broadcaster.id, start_time=stream_datetime)
 
@@ -331,7 +329,7 @@ class StreamScheduler(commands.Cog):
                 return "Invalid ad break length. Must be 30, 60, 90, 120, 150, or 180"
             
             if self.is_live:
-                if self.config["scheduer"]["run_ads"]:
+                if self.config["scheduler"]["run_ads"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
                 else:
                     return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
@@ -339,7 +337,7 @@ class StreamScheduler(commands.Cog):
                 return "Streamer is not live"
         else:
             if self.is_live:
-                if self.config["scheduer"]["run_ads"]:
+                if self.config["scheduler"]["run_ads"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
                 else:
                     return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
@@ -558,6 +556,38 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
+    async def announce_schedule(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        await ctx.respond("Announcing stream")
+
+        stream_plan = load_json("stream_plan.json")
+        saved_categories = load_json("saved_categories.json")
+
+        message = f'@everyone\nHere is the stream plan for <t:{stream_plan["time"]}:F> (in <t:{stream_plan["time"]}:R>):\n\n'
+        segment = 1
+        games = []
+
+        while segment <= self.config["scheduler"]["stream_segments"]:
+            category_id = stream_plan[f"segment{segment}"]["category"]
+            game_name = saved_categories[category_id]["game_name"]
+            title = saved_categories[category_id]["last_title_used"]
+
+            games.append(category_id)
+
+            message += f'Segment {segment}: {game_name} \n'
+            message += f"Title of stream: {title}\n"
+
+            segment += 1
+        
+
+        files = await self.get_box_art(games)
+
+        channel = self.discord_client.get_channel(self.config["scheduler"]["alerts_channel"])
+        await channel.send(content=message, files=files)
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
     async def trigger_build_schedule(self, ctx: discord.ApplicationContext, date = discord.Option(str, description="YYYY-MM-DD", required=True),
                                      time = discord.Option(str, description="HH:MM", required=True)):
         await ctx.defer()
@@ -593,7 +623,7 @@ class StreamScheduler(commands.Cog):
             stream_plan[segment]["category"] = category_id
 
             await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
-                                                                                category_id=stream_plan[segment]["category"])
+                                                                                category_id=stream_plan[segment]["category"], title=saved_categories[category_id]["last_title_used"])
 
         if title:
             stream_plan[segment]["title"] = title
