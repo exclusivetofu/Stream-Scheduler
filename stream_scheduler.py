@@ -101,7 +101,7 @@ DEFAULT_SCHEDULER_CONFIG ={
     }
 }
 
-VALID_AD_LENGTHS = [30, 60, 90, 120, 150, 180]
+VALID_AD_LENGTHS = [0, 30, 60, 90, 120, 150, 180]
 
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
@@ -326,8 +326,11 @@ class StreamScheduler(commands.Cog):
 
         if ad_length:
             if ad_length not in VALID_AD_LENGTHS:
-                return "Invalid ad break length. Must be 30, 60, 90, 120, 150, or 180"
+                return "Invalid ad break length. Must be 0, 30, 60, 90, 120, 150, or 180"
             
+            if ad_length == 0:
+                return "Advancing Schedule and skipping commercial break"
+
             if self.is_live:
                 if self.config["scheduler"]["run_ads"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
@@ -503,7 +506,7 @@ class StreamScheduler(commands.Cog):
         saved_game = {
             f"{game_data.id}":{
                 "game_name": game_data.name,
-                "last_title_used": None,
+                "last_title_used": f"Let's Play {game_data.name}",
                 "last_played_on_stream": 1777622400
             }
         }
@@ -621,16 +624,16 @@ class StreamScheduler(commands.Cog):
         if category:
             category_id = category
             stream_plan[segment]["category"] = category_id
-
-            await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
-                                                                                category_id=stream_plan[segment]["category"], title=saved_categories[category_id]["last_title_used"])
+            stream_plan[segment]["title"] = saved_categories[category_id]["last_title_used"]
+            
 
         if title:
             stream_plan[segment]["title"] = title
             saved_categories[category_id]["last_title_used"] = title
 
-            await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
-                                                                                title=stream_plan[segment]["title"])
+        await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
+                                                                        title=stream_plan[segment]["title"], category_id=stream_plan[segment]["category"])
+
         if duration:
             stream_plan[segment]["duration"] = duration
 
@@ -644,11 +647,10 @@ class StreamScheduler(commands.Cog):
                 
                 stream_datetime += timedelta(minutes=stream_plan[f"segment{segment_index}"]["duration"])
                 segment_index += 1
-                
-                
+
         save_json("stream_plan.json", stream_plan)
         save_json("saved_categories.json", saved_categories)
-        
+                
         game_data = await first(self.twitch_client.get_games(game_ids=[category_id]))
 
         embed = discord.Embed(title=f"{segment} Updated")
