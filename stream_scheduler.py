@@ -94,10 +94,41 @@ DEFAULT_SCHEDULER_CONFIG ={
         "game_cooldown_days": 3,
         "alerts_channel": None,
         "setup_channel": None,
-        "stream_time_hour": 12,
-        "stream_time_minute": 30,
+        "default_stream_time_hour": 12,
+        "default_stream_time_minute": 30,
         "timezone_of_broadcasts": str(get_localzone()),
-        "run_ads": False
+        "run_ads": False,
+        "schedule_nearest": False,
+        "stream_days":{
+            "sunday": {
+                "hour": None,
+                "minute": None
+            },
+            "monday": {
+                "hour": None,
+                "minute": None
+            },
+            "tuesday": {
+                "hour": None,
+                "minute": None
+            },
+            "wednesday": {
+                "hour": None,
+                "minute": None
+            },
+            "thursday": {
+                "hour": None,
+                "minute": None
+            },
+            "friday": {
+                "hour": None,
+                "minute": None
+            },
+            "saturday": {
+                "hour": None,
+                "minute": None
+            }
+        }
     }
 }
 
@@ -188,7 +219,7 @@ class StreamScheduler(commands.Cog):
     def make_config_display_embed(self):
         embed = discord.Embed(title="Scheduler Configuration Display")
 
-        embed.add_field(name="Default Stream Time (/set_stream_time)", value=f'{self.config["scheduler"]["stream_time_hour"]}:{self.config["scheduler"]["stream_time_minute"]}')
+        embed.add_field(name="Default Stream Time (/set_stream_time)", value=f'{self.config["scheduler"]["default_stream_time_hour"]}:{self.config["scheduler"]["default_stream_time_minute"]}')
 
         embed.add_field(name="Stream Segments (/set_stream_segments)", value=self.config["scheduler"]["stream_segments"])
         embed.add_field(name="Ad Break Length (/set_ad_break_length)", value=f'{self.config["scheduler"]["ad_break_length"]} seconds')
@@ -245,7 +276,6 @@ class StreamScheduler(commands.Cog):
         saved_categories = load_json("saved_categories.json")
         stream_plan = load_json("stream_plan.json")
 
-        # stream_time = next_day_timestamp(hour=self.config["scheduler"]["stream_time_hour"], minute=self.config["scheduler"]["stream_time_minute"])
         stream_datetime = datetime.fromtimestamp(time_stamp)
 
         stream_plan["time"] = time_stamp
@@ -524,18 +554,37 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def set_default_stream_time(self, ctx: discord.ApplicationContext, 
-                              hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 24)"), 
-                              minute = discord.commands.Option(int, required=True, choices=[0, 15, 30, 45])):
+    async def set_stream_days(self, ctx: discord.ApplicationContext, 
+                              day = discord.commands.Option(str, description="Use of day adds it to stream days, adjust hour and minute to specify the time you stream on that day", 
+                                                                 choices=["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]),
+                              set_as_default = discord.commands.Option(bool, description="Would you like the time you enter to be the default for the days that you stream?", choices=[True, False]),
+                              hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 23)"), 
+                              minute = discord.commands.Option(int, choices=[0, 15, 30, 45])):
         await ctx.defer()
 
-        self.config["scheduler"]["stream_time_hour"] = hour
-        self.config["scheduler"]["stream_time_minute"] = minute
+        response = ""
+
+        h = self.config["scheduler"]["default_stream_time_hour"]
+        m = self.config["scheduler"]["default_stream_time_minute"]
+        
+        if hour is not None:
+            h = hour
+        if minute is not None:
+            m = minute
+
+        if day:
+            self.config["scheduler"]["stream_days"][day]["hour"] = h
+            self.config["scheduler"]["stream_days"][day]["minute"] = m
+
+            return await ctx.respond(f"Scheduled streams for {day} will go live at {h}:{m}")
+        
+        if set_as_default:
+            self.config["scheduler"]["default_stream_time_hour"] = h
+            self.config["scheduler"]["default_stream_time_minute"] = m
 
         save_json("config.json", self.config)
 
-        await ctx.respond(f"Scheduled stream will go live at {hour}:{minute}")
-        ...
+        await ctx.respond(f"Scheduled streams will go live at {h}:{m}")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -669,7 +718,7 @@ class StreamScheduler(commands.Cog):
         try:
             date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
         except:
-            return await ctx.respond("Failed to schedule stream. Check the date and time you entered please :/")
+            return await ctx.respond("Failed to change stream schedule. Check the date and time you entered please :/")
         
         stream_plan = load_json("stream_plan.json")
 
