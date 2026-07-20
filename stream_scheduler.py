@@ -2,8 +2,8 @@
 from discord.ext import tasks, commands
 import discord
 
-from twitchAPI.object.api import ChannelStreamSchedule, ChannelStreamScheduleSegment
-from twitchAPI.chat import Chat, EventData, ChatMessage, ChatSub, ChatCommand
+from twitchAPI.object.api import ChannelStreamSchedule
+from twitchAPI.chat import Chat, EventData, ChatCommand
 from twitchAPI.oauth import UserAuthenticationStorageHelper
 from twitchAPI.type import AuthScope, ChatEvent
 from twitchAPI.twitch import Twitch
@@ -18,7 +18,6 @@ import random
 import json
 import time
 import sys
-import os
 
 ## HELPERS AND WRAPPERS ##
 async def twitch_category_search_autocomlete_wrapper(ctx: discord.AutocompleteContext):
@@ -39,6 +38,12 @@ async def get_timezones_autocomplete_wrapper(ctx: discord.AutocompleteContext):
 async def get_segments_autocomplete_wrapper(ctx: discord.AutocompleteContext):
     if ctx.cog:
         return await ctx.cog.get_segments_autocomplete(ctx)
+    
+    return []
+
+async def get_stream_days_autocomplete_wrapper(ctx: discord.AutocompleteContext):
+    if ctx.cog:
+        return await ctx.cog.get_stream_days_autocomplete(ctx)
     
     return []
 
@@ -98,41 +103,22 @@ DEFAULT_SCHEDULER_CONFIG ={
         "default_stream_time_minute": 30,
         "timezone_of_broadcasts": str(get_localzone()),
         "run_ads": False,
-        "schedule_nearest": False,
-        "stream_days":{
-            "sunday": {
-                "hour": None,
-                "minute": None
-            },
-            "monday": {
-                "hour": None,
-                "minute": None
-            },
-            "tuesday": {
-                "hour": None,
-                "minute": None
-            },
-            "wednesday": {
-                "hour": None,
-                "minute": None
-            },
-            "thursday": {
-                "hour": None,
-                "minute": None
-            },
-            "friday": {
-                "hour": None,
-                "minute": None
-            },
-            "saturday": {
-                "hour": None,
-                "minute": None
-            }
+        "auto_schedule_nearest": False,
+        "stream_days": {}
         }
     }
-}
 
 VALID_AD_LENGTHS = [0, 30, 60, 90, 120, 150, 180]
+
+WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
 
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
@@ -230,9 +216,44 @@ class StreamScheduler(commands.Cog):
         embed.add_field(name="Stream Announcment Channel (/set_alerts_channel)", value=f'<#{self.config["scheduler"]["alerts_channel"]}>', inline=False)
         embed.add_field(name="Scheduler Channel(/set_bot_channel)", value=f'<#{self.config["scheduler"]["setup_channel"]}>')
         
+        embed.add_field(name="Stream Days (/set_stream_days)", value="", inline=False)
+
+        if self.config["scheduler"]["stream_days"]:
+            for day_name, data in self.config["scheduler"]["stream_days"].items():
+                embed.add_field(name=day_name, value=f'{data["hour"]:02}:{data["minute"]:02}')
+
         embed.set_footer(text="View this at anytime with /display_config")
 
         return embed
+
+    async def send_schedule_alert(self, modified: bool):
+        stream_plan = load_json("stream_plan.json")
+        saved_categories = load_json("saved_categories.json")
+
+        if modified:
+            message = f'@everyone\nThe schedule has been changed\nHere is the new stream plan for <t:{stream_plan["time"]}:F> (in <t:{stream_plan["time"]}:R>):\n\n'
+        else:
+            message = f'@everyone\nHere is the stream plan for <t:{stream_plan["time"]}:F> (in <t:{stream_plan["time"]}:R>):\n\n'
+        
+        segment = 1
+        games = []
+
+        while segment <= self.config["scheduler"]["stream_segments"]:
+            category_id = stream_plan[f"segment{segment}"]["category"]
+            game_name = saved_categories[category_id]["game_name"]
+            title = saved_categories[category_id]["last_title_used"]
+
+            games.append(category_id)
+
+            message += f'Segment {segment}: {game_name} \n'
+            message += f"Title of stream: {title}\n"
+
+            segment += 1
+
+        files = await self.get_box_art(games)
+
+        channel = self.discord_client.get_channel(self.config["scheduler"]["alerts_channel"])
+        await channel.send(content=message, files=files)
 
     # Scheduler Functions
     def choose_games(self):
@@ -262,9 +283,11 @@ class StreamScheduler(commands.Cog):
                     "title": None,
                     "category": None,
                     "duration": None,
-                    "segment_id": None
+                    "segment_id": None,
+                    "run_ad_after_segment": True
                 }
             }
+
             default_stream_plan.update(segment)
             segment_to_make += 1
                 
@@ -305,8 +328,6 @@ class StreamScheduler(commands.Cog):
 
         stream_datetime = datetime.fromtimestamp(time_stamp)
         twitch_schedule: ChannelStreamSchedule = await self.twitch_client.get_channel_stream_schedule(broadcaster_id=self.broadcaster.id, start_time=stream_datetime)
-
-        print(twitch_schedule.segments)
 
         segment = 1
 
@@ -377,6 +398,34 @@ class StreamScheduler(commands.Cog):
             else:
                 return "Streamer is not live"
         return f'Stream information updated\nTitle: {stream_plan[f"segment{schedule_position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{schedule_position}"]["category"]]["game_name"]}'
+    
+    def get_next_stream_datetime(self) -> datetime:
+        now = datetime.now()
+        today = now.weekday()
+        
+        best_datetime = None
+
+        for day_name, data in self.config["scheduler"]["stream_days"].items():
+            target_weekday = WEEKDAYS[day_name]
+
+            days_ahead = (target_weekday - today) % 7
+
+            candidate = now + timedelta(days=days_ahead)
+            candidate = candidate.replace(
+                hour=data["hour"],
+                minute=data["minute"],
+                second=0,
+                microsecond=0,
+            )
+
+            # If today's stream time already passed, use next week.
+            if candidate <= now:
+                candidate += timedelta(days=7)
+
+            if best_datetime is None or candidate < best_datetime:
+                best_datetime = candidate
+    
+        return best_datetime
 
     # Twitch Event Callbacks
     async def twitch_ready(self, ready_event: EventData):
@@ -449,12 +498,26 @@ class StreamScheduler(commands.Cog):
         return [
             discord.OptionChoice(
                 name=f'{segment} - Game: {truncate_title(saved_categories[stream_plan[segment]["category"]]["game_name"])}',
-                value=segment)
+                value=segment
+            )
 
             for segment in stream_plan
             if segment.startswith("segment")
         ]
+    
+    async def get_stream_days_autocomplete(self, ctx: discord.AutocompleteContext):
+        if not self.config["scheduler"]["stream_days"]:
+            return [discord.OptionChoice(name="No days to remove", value="No days to remove")]
 
+        return[
+            discord.OptionChoice(
+                name=f'{day_name} at {data["hour"]:02}:{data["minute"]:02}',
+                value=day_name
+            )
+
+            for day_name, data in self.config["scheduler"]["stream_days"].items()
+        ]
+    
     # Discord Commands
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -556,10 +619,11 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def set_stream_days(self, ctx: discord.ApplicationContext, 
                               day = discord.commands.Option(str, description="Use of day adds it to stream days, adjust hour and minute to specify the time you stream on that day", 
-                                                                 choices=["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]),
-                              set_as_default = discord.commands.Option(bool, description="Would you like the time you enter to be the default for the days that you stream?", choices=[True, False]),
-                              hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 23)"), 
-                              minute = discord.commands.Option(int, choices=[0, 15, 30, 45])):
+                                                                 required=False, choices=["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]),
+                              set_as_default = discord.commands.Option(bool, description="Would you like the time you enter to be the default for the days that you stream?", required=False,
+                                                                       choices=[True, False]),
+                              hour = discord.commands.Option(int, description="The hour that you usually stream in 24 hour format (0 to 23)", required=False), 
+                              minute = discord.commands.Option(int, required=False, choices=[0, 15, 30, 45])):
         await ctx.defer()
 
         response = ""
@@ -573,18 +637,34 @@ class StreamScheduler(commands.Cog):
             m = minute
 
         if day:
+            self.config["scheduler"]["stream_days"][day] = {}
             self.config["scheduler"]["stream_days"][day]["hour"] = h
             self.config["scheduler"]["stream_days"][day]["minute"] = m
 
-            return await ctx.respond(f"Scheduled streams for {day} will go live at {h}:{m}")
+            save_json("config.json", self.config)
+
+            return await ctx.respond(f"Scheduled streams for {day} will go live at {h:02}:{m:02}")
         
         if set_as_default:
             self.config["scheduler"]["default_stream_time_hour"] = h
             self.config["scheduler"]["default_stream_time_minute"] = m
 
+            save_json("config.json", self.config)
+
+        await ctx.respond(f"Scheduled streams will go live at {h:02}:{m:02}")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def remove_stream_days(self, ctx: discord.ApplicationContext,
+                                 day = discord.commands.Option(str, description="The day of your schedule you would like to remove", required=True, autocomplete=get_stream_days_autocomplete_wrapper)):
+        if day == "No days to remove":
+            return await ctx.respond("No days to remove")
+        
+        del self.config["scheduler"]["stream_days"][day]
+
         save_json("config.json", self.config)
 
-        await ctx.respond(f"Scheduled streams will go live at {h}:{m}")
+        await ctx.respond(f"Removed {day} from the scheduler")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -596,6 +676,18 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond(f"Timezone of broadcasts has been set to {timezone}")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_auto_schedule_nearest(self, ctx: discord.ApplicationContext,
+                                        auto_schedule_nearest=discord.commands.Option(bool, required=True, description="Would you like to schedule the next stream after each broadcast",
+                                                                                      choices=[True, False])):
+        await ctx.defer()
+
+        self.config["scheduler"]["auto_schedule_nearest"] = auto_schedule_nearest
+        save_json("config.json", self.config)
+
+        await ctx.respond("Config updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -611,32 +703,9 @@ class StreamScheduler(commands.Cog):
     async def announce_schedule(self, ctx: discord.ApplicationContext):
         await ctx.defer()
 
+        await self.send_schedule_alert(modified=False)
+
         await ctx.respond("Announcing stream")
-
-        stream_plan = load_json("stream_plan.json")
-        saved_categories = load_json("saved_categories.json")
-
-        message = f'@everyone\nHere is the stream plan for <t:{stream_plan["time"]}:F> (in <t:{stream_plan["time"]}:R>):\n\n'
-        segment = 1
-        games = []
-
-        while segment <= self.config["scheduler"]["stream_segments"]:
-            category_id = stream_plan[f"segment{segment}"]["category"]
-            game_name = saved_categories[category_id]["game_name"]
-            title = saved_categories[category_id]["last_title_used"]
-
-            games.append(category_id)
-
-            message += f'Segment {segment}: {game_name} \n'
-            message += f"Title of stream: {title}\n"
-
-            segment += 1
-        
-
-        files = await self.get_box_art(games)
-
-        channel = self.discord_client.get_channel(self.config["scheduler"]["alerts_channel"])
-        await channel.send(content=message, files=files)
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -657,12 +726,13 @@ class StreamScheduler(commands.Cog):
         await ctx.respond("Planning schedule...")
 
     @commands.slash_command()
-    @discord.default_permissions(administrator=True)
     async def modify_segment(self, ctx: discord.ApplicationContext,
                              segment = discord.commands.Option(str, description="Segment to modify", required=True, autocomplete=get_segments_autocomplete_wrapper),
                              category = discord.commands.Option(str, description="New category of the segment", required=False, autocomplete=saved_categories_autocomplete_wrapper),
                              title = discord.commands.Option(str, description="New title of the segment", required=False, default=None),
-                             duration = discord.commands.Option(int, description="Duration of the segment in minutes", required=False, min_value=30, max_value=1380)):
+                             duration = discord.commands.Option(int, description="Duration of the segment in minutes", required=False, min_value=30, max_value=1380),
+                             announe_change = discord.commands.Option(bool, description="Would you like to announce the change(s)to the alerts channel", required=False, choices=[True, False]),
+                             run_ad_after_segment = discord.commands.Option(bool, description="Weather or not an ad is played automatically after the segment when using !as in Twitch chat", choices=[True, False], required=False)):
         await ctx.defer()
 
         stream_plan = load_json("stream_plan.json")
@@ -675,10 +745,12 @@ class StreamScheduler(commands.Cog):
             stream_plan[segment]["category"] = category_id
             stream_plan[segment]["title"] = saved_categories[category_id]["last_title_used"]
             
-
         if title:
             stream_plan[segment]["title"] = title
             saved_categories[category_id]["last_title_used"] = title
+
+        if run_ad_after_segment is not None:
+            stream_plan[segment]["run_ad_after_segment"] = run_ad_after_segment
 
         await self.twitch_client.update_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, stream_segment_id=stream_plan[segment]["segment_id"], 
                                                                         title=stream_plan[segment]["title"], category_id=stream_plan[segment]["category"])
@@ -708,6 +780,9 @@ class StreamScheduler(commands.Cog):
         embed.add_field(name="Duration", value=f"{stream_plan[segment]['duration']} minutes")
         embed.set_image(url=game_data.box_art_url.replace("{width}", "300").replace("{height}", "400"))
         
+        if announe_change:
+            await self.send_schedule_alert(modified=True)
+
         await ctx.respond(embed=embed)
     
     @commands.slash_command()
@@ -737,6 +812,20 @@ class StreamScheduler(commands.Cog):
         
         await ctx.respond(f"The scheduled stream will go live at\n<t:{int(date_time.timestamp())}:F>")
 
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def schedule_next_stream(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        if not self.config["scheduler"]["stream_days"]:
+            return await ctx.respond("Unable to schedule next stream, stream days is empty. Use /set_stream_days to add days")
+
+        dt = self.get_next_stream_datetime()
+
+        await self.build_schedule(int(dt.timestamp()))
+
+        await ctx.respond("Scheduling stream")
+
     # Discord Events
     @commands.Cog.listener()
     async def on_ready(self):
@@ -755,7 +844,8 @@ class StreamScheduler(commands.Cog):
 
         if not stream_plan:
             self.make_empty_schedule()
-
+            print("Timezone of broadcasts has been set to this machines's timezone.\n" \
+                  "If broadcasts occur in a different timezone, use /set_timezone")
             print("### Scheduler ready for setup ###")
             print("In your Discord server, go to the channel you want to setup the bot and where it " \
             "sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
@@ -779,4 +869,20 @@ class StreamScheduler(commands.Cog):
             if currently_live:
                 await self.set_schedule_position(1)
             else:
+                channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
+
                 await self.set_schedule_position(None)
+
+                if self.config["scheduler"]["auto_schedule_nearest"]:
+                    if not self.config["scheduler"]["stream_days"]:
+                        return channel.send("No days configured in the scheduler\n" \
+                                            "Use /set_stream_days to add days")
+                    
+                    dt = self.get_next_stream_datetime()
+                    return await self.build_schedule(int(dt.timestamp()))
+                
+                await channel.send("Stream finished.\n" \
+                "If you have used /set_stream_days to add days to the scheduler, you can use /schedule_next_stream to schedule the next stream.\n" \
+                "You can also use /trigger_build_schedule to manually schedule your next stream\n" \
+                "If you would like stream to be automatically scheduled after each broadcast, use /set_stream_days to add days to the scheduler\n" \
+                "then use /set_auto_schedule_nearest and set it to true.")
