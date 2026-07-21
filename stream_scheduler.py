@@ -9,6 +9,8 @@ from twitchAPI.type import AuthScope, ChatEvent
 from twitchAPI.twitch import Twitch
 from twitchAPI.helper import first
 
+import obsws_python as obs
+
 from datetime import datetime, timedelta
 from zoneinfo import available_timezones
 from tzlocal import get_localzone
@@ -104,9 +106,14 @@ DEFAULT_SCHEDULER_CONFIG ={
         "timezone_of_broadcasts": str(get_localzone()),
         "run_ads": False,
         "auto_schedule_nearest": False,
-        "stream_days": {}
+        "stream_days": {},
+        "obs_intergration":{
+            "ip_address": None,
+            "port": 4455,
+            "password": None
         }
     }
+}
 
 VALID_AD_LENGTHS = [0, 30, 60, 90, 120, 150, 180]
 
@@ -128,6 +135,7 @@ class StreamScheduler(commands.Cog):
         data = Path("data")
         data.mkdir(exist_ok=True)
         
+        self.obs_client: obs.ReqClient = None 
         self.discord_client = discord_client
         self.twitch_client: Twitch = None
         self.chat_instance = None
@@ -146,7 +154,7 @@ class StreamScheduler(commands.Cog):
         print("8. Click Manage on the application that you just created")
         print("9. Copy the Client ID")
         client_id = input("10. Paste the Client ID here: ")
-        print("11. Click New Secret ( If you are asked if you are sure you want to do so click OK )")
+        print("11. Click New Secret ( If you are asked if you are sure you want to do so click OK/YES )")
         print("12. Copy the Client Secret")
         client_secret = input("13. Paste the Client Secret here: ")
         channel_name = input("14. Enter the name of your twitch channel here ( the name that apprears in twitch.tv/yourchannelname ): ")
@@ -255,6 +263,17 @@ class StreamScheduler(commands.Cog):
         channel = self.discord_client.get_channel(self.config["scheduler"]["alerts_channel"])
         await channel.send(content=message, files=files)
 
+    def set_segment_timecode(self):
+        stream_plan = load_json("stream_plan.json")
+
+        position = stream_plan["schedule_position"]
+
+        status = self.obs_client.get_record_status()
+
+        stream_plan[f'segment{position}']["start_timecode"] = status.output_duration
+
+        save_json("stream_plan.json", stream_plan)
+
     # Scheduler Functions
     def choose_games(self):
         current_time = int(time.time())
@@ -280,6 +299,7 @@ class StreamScheduler(commands.Cog):
         while segment_to_make <= self.config["scheduler"]["stream_segments"]:
             segment ={
                 f"segment{segment_to_make}":{
+                    "start_timecode": None,
                     "title": None,
                     "category": None,
                     "duration": None,
@@ -312,6 +332,7 @@ class StreamScheduler(commands.Cog):
             title = saved_categories[category_id]["last_title_used"]
 
             stream_plan[f"segment{segment}"]["title"] = title
+            stream_plan[f"segment{segment}"]["start_timecode"] = None
             stream_plan[f"segment{segment}"]["category"] = category_id
             stream_plan[f"segment{segment}"]["duration"] = self.config["scheduler"]["default_segment_duration"]
 
@@ -375,6 +396,13 @@ class StreamScheduler(commands.Cog):
         
         save_json("stream_plan.json", stream_plan)
 
+
+        if self.obs_client:
+            status = self.obs_client.get_record_status()
+
+            if status.output_active:
+                self.set_segment_timecode()
+
         if ad_length:
             if ad_length not in VALID_AD_LENGTHS:
                 return "Invalid ad break length. Must be 0, 30, 60, 90, 120, 150, or 180"
@@ -434,6 +462,9 @@ class StreamScheduler(commands.Cog):
 
     # Twithc Command Callbacks
     async def advence_schedule(self, cmd: ChatCommand):
+        if not self.is_live:
+            return await cmd.reply("Streamer not live")
+        
         if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
             return await cmd.reply("You need to be a mod to use this command")
         
@@ -442,6 +473,9 @@ class StreamScheduler(commands.Cog):
         await cmd.reply(result)
 
     async def change_scheduler_position(self, cmd: ChatCommand):
+        if not self.is_live:
+            return await cmd.reply("Streamer not live")
+        
         if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
             return await cmd.reply("You need to be a mod to use this command")
         
@@ -519,6 +553,25 @@ class StreamScheduler(commands.Cog):
         ]
     
     # Discord Commands
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_obs_intergration(self, ctx: discord.ApplicationContext,
+                                   ip_address = discord.commands.Option(str, description="The ip address of you streaming PC on your local network", required=True),
+                                   password = discord.commands.Option(str, description="The password of your obs websocket server", required=True),
+                                   port = discord.commands.Option(int, description="The port number of your obs websocket server", required=False)):
+        
+        await ctx.defer()
+
+        self.config["scheduler"]["obs_intergration"]["ip_address"] = ip_address
+        self.config["scheduler"]["obs_intergration"]["password"] = password
+
+        if port is not None:
+            self.config["scheduler"]["obs_intergration"]["port"] = port
+
+        save_json("config.json", self.config)
+
+        await ctx.respond("OBS intergration settings have been set")
+
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
     async def set_bot_channel(self, ctx: discord.ApplicationContext):
@@ -839,13 +892,14 @@ class StreamScheduler(commands.Cog):
             self.config.update(DEFAULT_SCHEDULER_CONFIG)
             save_json("config.json", self.config)
 
+            print("Timezone of broadcasts has been set to this machines's timezone.\n" \
+                  "If broadcasts occur in a different timezone, use /set_timezone")
+
         ensure_json("stream_plan.json")
         stream_plan = load_json("stream_plan.json")
 
         if not stream_plan:
             self.make_empty_schedule()
-            print("Timezone of broadcasts has been set to this machines's timezone.\n" \
-                  "If broadcasts occur in a different timezone, use /set_timezone")
             print("### Scheduler ready for setup ###")
             print("In your Discord server, go to the channel you want to setup the bot and where it " \
             "sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
@@ -868,14 +922,44 @@ class StreamScheduler(commands.Cog):
 
             if currently_live:
                 await self.set_schedule_position(1)
+
+                if self.config["scheduler"]["obs_intergration"]["ip_address"] is not None:
+                    self.obs_client = obs.ReqClient(host=self.config["scheduler"]["obs_intergration"]["ip_address"],
+                                                    port=self.config["scheduler"]["obs_intergration"]["port"],
+                                                    password=self.config["scheduler"]["obs_intergration"]["password"],
+                                                    timeout=3)
+                    
+                    status = self.obs_client.get_record_status()
+
+                    if status.output_active:
+                        self.set_segment_timecode()
+                    else:
+                        channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
+                        await channel.send("OOS intergration is enabled but a recording is not in progress.\n" \
+                                           "To save timecodes to stream plan file, restart stream while recording or enable Automatically record when streaming in OBS settings.")
+
             else:
                 channel = self.discord_client.get_channel(self.config["scheduler"]["setup_channel"])
 
                 await self.set_schedule_position(None)
 
+                if self.obs_client is not None:
+                    self.obs_client.disconnect()
+                    self.obs_client = None
+
+                stream_plan = load_json("stream_plan.json")
+
+                now = datetime.now()
+
+                past_streams_path = Path("data/past_streams")
+                past_streams_path.mkdir(exist_ok=True)
+
+                with open(f"data/past_streams/{now.year}-{now.month}-{now.day}.json", "w") as file:
+                    json.dump(stream_plan, file, indent=4)
+
                 if self.config["scheduler"]["auto_schedule_nearest"]:
                     if not self.config["scheduler"]["stream_days"]:
-                        return channel.send("No days configured in the scheduler\n" \
+                        return await channel.send("No days configured in the scheduler\n" \
                                             "Use /set_stream_days to add days")
                     
                     dt = self.get_next_stream_datetime()

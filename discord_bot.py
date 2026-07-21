@@ -15,6 +15,11 @@ async def on_ready():
     print("### Discord Client Ready ###")
 
 if __name__ == "__main__":
+    if sys.version_info[:2] != (3, 11):
+        raise RuntimeError(
+            "This project currently only supports Python 3.11.x."
+    )
+    
     data = Path("data")
     data.mkdir(exist_ok=True)
 
