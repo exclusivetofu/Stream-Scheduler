@@ -638,7 +638,7 @@ class StreamScheduler(commands.Cog):
         self.config["scheduler"]["run_ads"] = run_ads
         save_json("config.json", self.config)
 
-        await ctx.defer("Config updated")
+        await ctx.respond("Config updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
