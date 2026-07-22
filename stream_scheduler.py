@@ -127,6 +127,8 @@ WEEKDAYS = {
     "sunday": 6,
 }
 
+ADS_SUPPORTED = ["affiliate", "partner"]
+
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
         self.cache_path = Path("cache")
@@ -213,22 +215,31 @@ class StreamScheduler(commands.Cog):
     def make_config_display_embed(self):
         embed = discord.Embed(title="Scheduler Configuration Display")
 
-        embed.add_field(name="Default Stream Time (/set_stream_time)", value=f'{self.config["scheduler"]["default_stream_time_hour"]}:{self.config["scheduler"]["default_stream_time_minute"]}')
-
+        embed.add_field(name="Default Stream Time (/set_stream_days default:True hour:x minute:x)", value=f'{self.config["scheduler"]["default_stream_time_hour"]:02}:{self.config["scheduler"]["default_stream_time_minute"]:02}')
         embed.add_field(name="Stream Segments (/set_stream_segments)", value=self.config["scheduler"]["stream_segments"])
+
+        embed.add_field(name="Run Ads (/set_run_ads)", value=f'{self.config["scheduler"]["run_ads"]}')
         embed.add_field(name="Ad Break Length (/set_ad_break_length)", value=f'{self.config["scheduler"]["ad_break_length"]} seconds')
 
         embed.add_field(name="Game Cooldown Days (/set_game_cooldown_days)", value=self.config["scheduler"]["game_cooldown_days"], inline=False)
         embed.add_field(name="Timezone of Broadcasts (/set_timezone)", value=self.config["scheduler"]["timezone_of_broadcasts"])
 
         embed.add_field(name="Stream Announcment Channel (/set_alerts_channel)", value=f'<#{self.config["scheduler"]["alerts_channel"]}>', inline=False)
+        embed.add_field(name="Auto Schedule Next Stream", value=self.config["scheduler"]["auto_schedule_nearest"])
+
+        embed.add_field(name="OBS Intergration Settings", value=self.config["scheduler"]["obs_intergration"]["ip_address"])
+        embed.add_field(name="OBS Intergration Settings", value=self.config["scheduler"]["obs_intergration"]["port"])
+        embed.add_field(name="OBS Intergration Settings", value=self.config["scheduler"]["obs_intergration"]["password"])
+
         embed.add_field(name="Scheduler Channel(/set_bot_channel)", value=f'<#{self.config["scheduler"]["setup_channel"]}>')
-        
+
         embed.add_field(name="Stream Days (/set_stream_days)", value="", inline=False)
 
         if self.config["scheduler"]["stream_days"]:
             for day_name, data in self.config["scheduler"]["stream_days"].items():
                 embed.add_field(name=day_name, value=f'{data["hour"]:02}:{data["minute"]:02}')
+        else:
+            embed.add_field(name="No days in schedule", value="")
 
         embed.set_footer(text="View this at anytime with /display_config")
 
@@ -396,7 +407,6 @@ class StreamScheduler(commands.Cog):
         
         save_json("stream_plan.json", stream_plan)
 
-
         if self.obs_client:
             status = self.obs_client.get_record_status()
 
@@ -405,7 +415,7 @@ class StreamScheduler(commands.Cog):
 
         if ad_length:
             if ad_length not in VALID_AD_LENGTHS:
-                return "Invalid ad break length. Must be 0, 30, 60, 90, 120, 150, or 180"
+                return "Advancing Schedule\nInvalid ad break length. Must be 0, 30, 60, 90, 120, 150, or 180"
             
             if ad_length == 0:
                 return "Advancing Schedule and skipping commercial break"
@@ -414,7 +424,7 @@ class StreamScheduler(commands.Cog):
                 if self.config["scheduler"]["run_ads"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
                 else:
-                    return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
+                    return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
         else:
@@ -422,7 +432,7 @@ class StreamScheduler(commands.Cog):
                 if self.config["scheduler"]["run_ads"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
                 else:
-                    return "Bot is not allowed to run ads. Use /set_run_ads in discord to change this"
+                    return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
         return f'Stream information updated\nTitle: {stream_plan[f"segment{schedule_position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{schedule_position}"]["category"]]["game_name"]}'
@@ -622,9 +632,13 @@ class StreamScheduler(commands.Cog):
     async def set_run_ads(self, ctx: discord.ApplicationContext,
                           run_ads = discord.commands.Option(bool, required=True, choices=[True, False])):
         await ctx.defer()
+        if self.broadcaster.broadcaster_type not in ADS_SUPPORTED:
+            return await ctx.respond("Streamer must be an affiliate or a partner inorder for the shceduler to run ads")
 
         self.config["scheduler"]["run_ads"] = run_ads
         save_json("config.json", self.config)
+
+        await ctx.defer("Config updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -741,6 +755,18 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond("Config updated")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_save_schedules(self, ctx: discord.ApplicationContext, 
+                                 save_schedules = discord.commands.Option(bool, required=True, 
+                                                                          description="Weather or not the scheduler saves stream plans in data/past_streams and sends them in discord",
+                                                                          choices=[True, False])):
+        await ctx.defer()
+
+        self.config["scheduler"]["save_schedules"] = save_schedules
+
+        await ctx.respond("Config Updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -949,13 +975,18 @@ class StreamScheduler(commands.Cog):
 
                 stream_plan = load_json("stream_plan.json")
 
-                now = datetime.now()
+                if self.config["scheduler"]["save_schedules"]:
+                    now = datetime.now()
 
-                past_streams_path = Path("data/past_streams")
-                past_streams_path.mkdir(exist_ok=True)
+                    past_streams_path = Path("data/past_streams")
+                    past_streams_path.mkdir(exist_ok=True)
 
-                with open(f"data/past_streams/{now.year}-{now.month}-{now.day}.json", "w") as file:
-                    json.dump(stream_plan, file, indent=4)
+                    with open(f"data/past_streams/{now.year}-{now.month}-{now.day}.json", "w") as file:
+                        json.dump(stream_plan, file, indent=4)
+
+                    file = discord.File(f"data/past_streams/{now.year}-{now.month}-{now.day}.json")
+
+                    await channel.send(content="Here is the saved stream plan file", file=file)
 
                 if self.config["scheduler"]["auto_schedule_nearest"]:
                     if not self.config["scheduler"]["stream_days"]:
