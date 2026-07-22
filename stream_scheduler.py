@@ -421,7 +421,7 @@ class StreamScheduler(commands.Cog):
                 return "Advancing Schedule and skipping commercial break"
 
             if self.is_live:
-                if self.config["scheduler"]["run_ads"]:
+                if self.config["scheduler"]["run_ads"] and stream_plan[f"segment{stream_plan['schedule_position']-1}"]["run_ad_after_segment"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, int(ad_length))
                 else:
                     return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
@@ -429,7 +429,7 @@ class StreamScheduler(commands.Cog):
                 return "Streamer is not live"
         else:
             if self.is_live:
-                if self.config["scheduler"]["run_ads"]:
+                if self.config["scheduler"]["run_ads"] and stream_plan[f"segment{stream_plan['schedule_position']-1}"]["run_ad_after_segment"]:
                     await self.twitch_client.start_commercial(self.broadcaster.id, self.config["scheduler"]["ad_break_length"])
                 else:
                     return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
@@ -921,16 +921,13 @@ class StreamScheduler(commands.Cog):
             print("Timezone of broadcasts has been set to this machines's timezone.\n" \
                   "If broadcasts occur in a different timezone, use /set_timezone")
 
-        ensure_json("stream_plan.json")
-        stream_plan = load_json("stream_plan.json")
+            ensure_json("saved_categories.json")
+            ensure_json("stream_plan.json")
 
-        if not stream_plan:
             self.make_empty_schedule()
             print("### Scheduler ready for setup ###")
             print("In your Discord server, go to the channel you want to setup the bot and where it " \
             "sends suggested stream plans and use /set_bot_channel\n then use /set_alerts_channel")
-
-        ensure_json("saved_categories.json")
 
         await self.twitch_login()
 
