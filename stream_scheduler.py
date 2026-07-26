@@ -107,6 +107,7 @@ DEFAULT_SCHEDULER_CONFIG ={
         "run_ads": False,
         "auto_schedule_nearest": False,
         "stream_days": {},
+        "save_schedules": False,
         "obs_intergration":{
             "ip_address": None,
             "port": 4455,
@@ -346,6 +347,7 @@ class StreamScheduler(commands.Cog):
             stream_plan[f"segment{segment}"]["start_timecode"] = None
             stream_plan[f"segment{segment}"]["category"] = category_id
             stream_plan[f"segment{segment}"]["duration"] = self.config["scheduler"]["default_segment_duration"]
+            stream_plan[f"segment{segment}"]["run_ad_after_segment"] = True
 
             await self.twitch_client.create_channel_stream_schedule_segment(broadcaster_id=self.broadcaster.id, start_time=stream_datetime,
                                                                       timezone=self.config["scheduler"]["timezone_of_broadcasts"], is_recurring=False,
@@ -609,6 +611,9 @@ class StreamScheduler(commands.Cog):
     async def set_stream_segments(self, ctx: discord.ApplicationContext, segments: int):
         await ctx.defer()
 
+        if self.is_live:
+            return await ctx.respond("Cannot do this while streamer is live.")
+
         self.config["scheduler"]["stream_segments"] = segments
         save_json("config.json", self.config)
 
@@ -765,6 +770,7 @@ class StreamScheduler(commands.Cog):
         await ctx.defer()
 
         self.config["scheduler"]["save_schedules"] = save_schedules
+        save_json("config.json", self.config)
 
         await ctx.respond("Config Updated")
 
@@ -790,6 +796,9 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def trigger_build_schedule(self, ctx: discord.ApplicationContext, date = discord.Option(str, description="YYYY-MM-DD", required=True),
                                      time = discord.Option(str, description="HH:MM", required=True)):
+        if self.is_live:
+            return await ctx.respond("Cannot build a schedule while streamer is live.")
+
         await ctx.defer()
 
         try:
@@ -804,9 +813,9 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond("Planning schedule...")
 
-    @commands.slash_command()
+    @commands.slash_command(description="Use this to modify a segment if the schedule. Can be used while live ONLY SELECT AN UPCOMING SEGMENT")
     async def modify_segment(self, ctx: discord.ApplicationContext,
-                             segment = discord.commands.Option(str, description="Segment to modify", required=True, autocomplete=get_segments_autocomplete_wrapper),
+                             segment:str = discord.commands.Option(str, description="Segment to modify", required=True, autocomplete=get_segments_autocomplete_wrapper),
                              category = discord.commands.Option(str, description="New category of the segment", required=False, autocomplete=saved_categories_autocomplete_wrapper),
                              title = discord.commands.Option(str, description="New title of the segment", required=False, default=None),
                              duration = discord.commands.Option(int, description="Duration of the segment in minutes", required=False, min_value=30, max_value=1380),
@@ -815,6 +824,12 @@ class StreamScheduler(commands.Cog):
         await ctx.defer()
 
         stream_plan = load_json("stream_plan.json")
+
+        if self.is_live:
+            if stream_plan["schedule_position"] is not None:
+                if stream_plan["schedule_position"] > int(segment.replace("segment", "")):
+                    return await ctx.respond("Please select an upcoming segment. Modification of a previous segment while live will result in corrunption of the schedule")
+
         saved_categories = load_json("saved_categories.json")
 
         category_id = stream_plan[segment]["category"]
@@ -868,6 +883,9 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def change_stream_time(self, ctx: discord.ApplicationContext, date = discord.Option(str, description="YYYY-MM-DD", required=True),
                                  time = discord.Option(str, description="HH:MM", required=True)):
+        if self.is_live:
+            return await ctx.respond("Cannot do this while streamer is live.")
+
         await ctx.defer()
         try:
             date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
@@ -895,6 +913,9 @@ class StreamScheduler(commands.Cog):
     @discord.default_permissions(administrator=True)
     async def schedule_next_stream(self, ctx: discord.ApplicationContext):
         await ctx.defer()
+
+        if self.is_live:
+            return await ctx.respond("Cannot build a schedule while streamer is live.")
 
         if not self.config["scheduler"]["stream_days"]:
             return await ctx.respond("Unable to schedule next stream, stream days is empty. Use /set_stream_days to add days")
