@@ -113,6 +113,8 @@ DEFAULT_SCHEDULER_CONFIG = {
         "default_segment_duration": 120,
         "ad_break_length": 120,
         "game_cooldown_days": 3,
+        "send_live_alert": False,
+        "mention_role": None,
         "alerts_channel": None,
         "setup_channel": None,
         "default_stream_time_hour": 12,
@@ -139,6 +141,7 @@ WEEKDAYS = {
 }
 
 ADS_SUPPORTED = ["affiliate", "partner"]
+
 
 class StreamScheduler(commands.Cog):
     def __init__(self, discord_client: discord.Client):
@@ -362,6 +365,24 @@ class StreamScheduler(commands.Cog):
         stream_plan[f"segment{position}"]["start_timecode"] = status.output_duration
 
         save_json("stream_plan.json", stream_plan)
+
+    async def blastoff(self):
+        streamer_name = self.config["twitch"]["channel_name"]
+        stream_plan = load_json("stream_plan.json")
+        saved_categories = load_json("saved_categories.json")
+
+        channel = self.discord_client.get_channel(
+            self.config["scheduler"]["setup_channel"]
+        )
+
+        if self.config["scheduler"]["mention_role"] is None:
+            message = "@everyone\n"
+        else:
+            message = f"<@&{self.config['scheduler']['mention_role']}>\n"
+
+        message += f"{streamer_name} is now live\n\nStarting with {saved_categories[stream_plan['segment1']['category']]['game_name']} - {stream_plan['segment1']['title']}\n\nTune in at https://www.twitch.tv/{streamer_name}"
+
+        await channel.send(message)
 
     # Scheduler Functions
     def choose_games(self):
@@ -723,6 +744,34 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond("OBS intergration settings have been set")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def trigger_blastoff(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        await self.blastoff()
+
+        await ctx.respond("Sending live alert...")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_live_alert(
+        self,
+        ctx: discord.ApplicationContext,
+        send_alert=discord.commands.Option(bool, required=True, choices=[True, False]),
+        mention_role: discord.Role = discord.commands.Option(
+            discord.Role, required=False
+        ),
+    ):
+        await ctx.defer()
+
+        self.config["scheduler"]["mention_role"] = mention_role.id
+        self.config["scheduler"]["send_live_alert"] = send_alert
+
+        save_json("config.json", self.config)
+
+        await ctx.respond("config Updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -1416,6 +1465,10 @@ class StreamScheduler(commands.Cog):
             self.is_live = currently_live
 
             if currently_live:
+
+                if self.config["scheduler"]["send_live_alert"]:
+                    await self.blast_off()
+
                 await self.set_schedule_position(1)
 
                 if (
