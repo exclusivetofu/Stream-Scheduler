@@ -516,7 +516,7 @@ class StreamScheduler(commands.Cog):
 
         save_json("stream_plan.json", stream_plan)
 
-    async def incremnt_schedule_position(self, ad_length: str | None = None) -> str:
+    async def incremnt_schedule_position(self, ad_length: int | None = None) -> str:
         stream_plan = load_json("stream_plan.json")
         stream_plan["schedule_position"] += 1
         schedule_position = stream_plan["schedule_position"]
@@ -539,7 +539,7 @@ class StreamScheduler(commands.Cog):
             if status.output_active:
                 self.set_segment_timecode()
 
-        if ad_length:
+        if ad_length is not None:
             if ad_length not in VALID_AD_LENGTHS:
                 return "Advancing Schedule\nInvalid ad break length. Must be 0, 30, 60, 90, 120, 150, or 180"
 
@@ -617,8 +617,10 @@ class StreamScheduler(commands.Cog):
 
         if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
             return await cmd.reply("You need to be a mod to use this command")
-
-        result = await self.incremnt_schedule_position()
+        if cmd.parameter:
+            result = await self.incremnt_schedule_position(ad_length=int(cmd.parameter))
+        else:
+            result = await self.incremnt_schedule_position()
 
         await cmd.reply(result)
 
