@@ -1428,12 +1428,37 @@ class StreamScheduler(commands.Cog):
 
         saved_categories = load_json("saved_categories.json")
 
+        embeds = []
         embed = discord.Embed(title="Saved Games/Categories")
+        field_count = 0
+        page = 1
+        char_count = len(embed.title)
 
         for category, data in saved_categories.items():
-            embed.add_field(name=data["game_name"], value=data["last_title_used"])
 
-        await ctx.respond(embed=embed)
+            field_chars = len(data["game_name"]) + len(data["last_title_used"] or "")
+
+            if field_count == 25 or char_count + field_chars > 5500:
+                embeds.append(embed)
+                page += 1
+                embed = discord.Embed(title=f"Saved Games/Categories (Page {page})")
+                field_count = 0
+                char_count = len(embed.title)
+
+            embed.add_field(
+                name=data["game_name"], value=data["last_title_used"], inline=False
+            )
+            field_count += 1
+            char_count += field_chars
+
+        if field_count > 0:
+            embeds.append(embed)
+
+        for i in range(0, len(embeds), 10):
+            if i == 0:
+                await ctx.respond(embeds=embeds[i : i + 10])
+            else:
+                await ctx.followup.send(embeds=embeds[i : i + 10])
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -1443,15 +1468,41 @@ class StreamScheduler(commands.Cog):
         saved_segments = load_json("saved_segments.json")
         saved_categories = load_json("saved_categories.json")
 
-        embed = discord.Embed(title="Saved Segmetns")
+        embeds = []
+        embed = discord.Embed(title="Saved Games/Categories")
+        field_count = 0
+        page = 1
+        char_count = len(embed.title)
 
-        for segment, data in saved_segments.items():
+        for category, data in saved_segments.items():
+
+            field_chars = len(f"{data['title']} ({data['duration']} minutes)") + len(
+                saved_categories[data["category"]]["game_name"] or ""
+            )
+
+            if field_count == 25 or char_count + field_chars > 5500:
+                embeds.append(embed)
+                page += 1
+                embed = discord.Embed(title=f"Saved Games/Categories (Page {page})")
+                field_count = 0
+                char_count = len(embed.title)
+
             embed.add_field(
                 name=f"{data['title']} ({data['duration']} minutes)",
                 value=saved_categories[data["category"]]["game_name"],
+                inline=False,
             )
+            field_count += 1
+            char_count += field_chars
 
-        await ctx.respond(embed=embed)
+        if field_count > 0:
+            embeds.append(embed)
+
+        for i in range(0, len(embeds), 10):
+            if i == 0:
+                await ctx.respond(embeds=embeds[i : i + 10])
+            else:
+                await ctx.followup.send(embeds=embeds[i : i + 10])
 
     # Discord Events
     @commands.Cog.listener()
