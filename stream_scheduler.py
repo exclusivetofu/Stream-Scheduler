@@ -1421,6 +1421,38 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond("Scheduling stream")
 
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def view_saved_categories(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        saved_categories = load_json("saved_categories.json")
+
+        embed = discord.Embed(title="Saved Games/Categories")
+
+        for category, data in saved_categories.items():
+            embed.add_field(name=data["game_name"], value=data["last_title_used"])
+
+        await ctx.respond(embed=embed)
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def view_saved_segments(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        saved_segments = load_json("saved_segments.json")
+        saved_categories = load_json("saved_categories.json")
+
+        embed = discord.Embed(title="Saved Segmetns")
+
+        for segment, data in saved_segments.items():
+            embed.add_field(
+                name=f"{data['title']} ({data['duration']} minutes)",
+                value=saved_categories[data["category"]]["game_name"],
+            )
+
+        await ctx.respond(embed=embed)
+
     # Discord Events
     @commands.Cog.listener()
     async def on_ready(self):
