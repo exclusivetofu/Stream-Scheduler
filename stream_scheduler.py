@@ -1262,26 +1262,39 @@ class StreamScheduler(commands.Cog):
         )
 
         if duration:
+            old_duration = stream_plan[segment]["duration"]
+            new_duration = duration
+            moving_later = new_duration > old_duration
+
             stream_plan[segment]["duration"] = duration
+
+            updates = []
 
             stream_datetime = datetime.fromtimestamp(stream_plan["time"])
 
-            segment_index = 1
-
-            while segment_index <= self.config["scheduler"]["stream_segments"]:
-                await self.twitch_client.update_channel_stream_schedule_segment(
-                    broadcaster_id=self.broadcaster.id,
-                    stream_segment_id=stream_plan[f"segment{segment_index}"][
-                        "segment_id"
-                    ],
-                    duration=str(stream_plan[f"segment{segment_index}"]["duration"]),
-                    start_time=stream_datetime,
+            for i in range(1, self.config["scheduler"]["stream_segments"] + 1):
+                updates.append(
+                    {
+                        "segment_id": stream_plan[f"segment{i}"]["segment_id"],
+                        "start_time": stream_datetime,
+                        "duration": stream_plan[f"segment{i}"]["duration"],
+                    }
                 )
 
                 stream_datetime += timedelta(
-                    minutes=stream_plan[f"segment{segment_index}"]["duration"]
+                    minutes=stream_plan[f"segment{i}"]["duration"]
                 )
-                segment_index += 1
+
+            if moving_later:
+                updates = reversed(updates)
+
+            for update in updates:
+                await self.twitch_client.update_channel_stream_schedule_segment(
+                    broadcaster_id=self.broadcaster.id,
+                    stream_segment_id=update["segment_id"],
+                    start_time=update["start_time"],
+                    duration=str(update["duration"]),
+                )
 
         save_json("stream_plan.json", stream_plan)
         save_json("saved_categories.json", saved_categories)
