@@ -372,7 +372,7 @@ class StreamScheduler(commands.Cog):
         saved_categories = load_json("saved_categories.json")
 
         channel = self.discord_client.get_channel(
-            self.config["scheduler"]["setup_channel"]
+            self.config["scheduler"]["alerts_channel"]
         )
 
         if self.config["scheduler"]["mention_role"] is None:
@@ -714,7 +714,9 @@ class StreamScheduler(commands.Cog):
             for day_name, data in self.config["scheduler"]["stream_days"].items()
         ]
 
-    # Discord Commands
+    # DISCORD COMMANDS
+
+    # Settings
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
     async def set_obs_intergration(
@@ -746,15 +748,6 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond("OBS intergration settings have been set")
-
-    @commands.slash_command()
-    @discord.default_permissions(administrator=True)
-    async def trigger_blastoff(self, ctx: discord.ApplicationContext):
-        await ctx.defer()
-
-        await self.blastoff()
-
-        await ctx.respond("Sending live alert...")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -1046,53 +1039,6 @@ class StreamScheduler(commands.Cog):
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
-    async def display_config(self, ctx: discord.ApplicationContext):
-        await ctx.defer()
-
-        embed = self.make_config_display_embed()
-
-        await ctx.respond(embed=embed)
-
-    @commands.slash_command()
-    @discord.default_permissions(administrator=True)
-    async def announce_schedule(self, ctx: discord.ApplicationContext):
-        await ctx.defer()
-
-        await self.send_schedule_alert(modified=False)
-
-        await ctx.respond("Announcing stream")
-
-    @commands.slash_command()
-    @discord.default_permissions(administrator=True)
-    async def trigger_build_schedule(
-        self,
-        ctx: discord.ApplicationContext,
-        date=discord.Option(str, description="YYYY-MM-DD", required=True),
-        time=discord.Option(str, description="HH:MM", required=True),
-    ):
-        if self.is_live:
-            return await ctx.respond("Cannot build a schedule while streamer is live.")
-
-        await ctx.defer()
-
-        try:
-            date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
-        except:
-            return await ctx.respond(
-                "Failed to schedule stream. Check the date and time you entered please :/"
-            )
-
-        if date_time <= datetime.now():
-            return await ctx.respond(
-                "The date entered is in the past, scheduled streams must happen in the future"
-            )
-
-        await self.build_schedule(int(date_time.timestamp()))
-
-        await ctx.respond("Planning schedule...")
-
-    @commands.slash_command()
-    @discord.default_permissions(administrator=True)
     async def save_segment(
         self,
         ctx: discord.ApplicationContext,
@@ -1121,6 +1067,7 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond("Segment Saved")
 
+    # Schedule Modification
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
     async def use_saved_segment(
@@ -1402,25 +1349,7 @@ class StreamScheduler(commands.Cog):
             f"The scheduled stream will go live at\n<t:{int(date_time.timestamp())}:F>"
         )
 
-    @commands.slash_command()
-    @discord.default_permissions(administrator=True)
-    async def schedule_next_stream(self, ctx: discord.ApplicationContext):
-        await ctx.defer()
-
-        if self.is_live:
-            return await ctx.respond("Cannot build a schedule while streamer is live.")
-
-        if not self.config["scheduler"]["stream_days"]:
-            return await ctx.respond(
-                "Unable to schedule next stream, stream days is empty. Use /set_stream_days to add days"
-            )
-
-        dt = self.get_next_stream_datetime()
-
-        await self.build_schedule(int(dt.timestamp()))
-
-        await ctx.respond("Scheduling stream")
-
+    # Informatino Displays
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
     async def view_saved_categories(self, ctx: discord.ApplicationContext):
@@ -1503,6 +1432,119 @@ class StreamScheduler(commands.Cog):
                 await ctx.respond(embeds=embeds[i : i + 10])
             else:
                 await ctx.followup.send(embeds=embeds[i : i + 10])
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def display_config(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        embed = self.make_config_display_embed()
+
+        await ctx.respond(embed=embed)
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def view_schedule(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        saved_categories = load_json("saved_categories.json")
+        stream_plan = load_json("stream_plan.json")
+
+        message = f"Here is the stream plan for <t:{stream_plan['time']}:F>:\n\n"
+
+        games = []
+
+        for segment, data in stream_plan.items():
+            if segment.startswith("segment"):
+                games.append(data["category"])
+
+        segment = 1
+
+        while segment <= self.config["scheduler"]["stream_segments"]:
+            category_id = games[segment - 1]
+            game_name = saved_categories[category_id]["game_name"]
+            title = saved_categories[category_id]["last_title_used"]
+            duration = stream_plan[f"segment{segment}"]["duration"]
+
+            message += f"Segment {segment}: {game_name} ({str(duration)} minutes)\n"
+            message += f"Title of stream: {title}\n"
+
+            segment += 1
+
+        files = await self.get_box_art(games)
+
+        channel = self.discord_client.get_channel(
+            self.config["scheduler"]["setup_channel"]
+        )
+
+        await ctx.respond(content=message, files=files)
+
+    # Manual Triggers
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def trigger_blastoff(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        await self.blastoff()
+
+        await ctx.respond("Sending live alert...")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def trigger_build_schedule(
+        self,
+        ctx: discord.ApplicationContext,
+        date=discord.Option(str, description="YYYY-MM-DD", required=True),
+        time=discord.Option(str, description="HH:MM", required=True),
+    ):
+        if self.is_live:
+            return await ctx.respond("Cannot build a schedule while streamer is live.")
+
+        await ctx.defer()
+
+        try:
+            date_time = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M")
+        except:
+            return await ctx.respond(
+                "Failed to schedule stream. Check the date and time you entered please :/"
+            )
+
+        if date_time <= datetime.now():
+            return await ctx.respond(
+                "The date entered is in the past, scheduled streams must happen in the future"
+            )
+
+        await self.build_schedule(int(date_time.timestamp()))
+
+        await ctx.respond("Planning schedule...")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def announce_schedule(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        await self.send_schedule_alert(modified=False)
+
+        await ctx.respond("Announcing stream")
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def schedule_next_stream(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        if self.is_live:
+            return await ctx.respond("Cannot build a schedule while streamer is live.")
+
+        if not self.config["scheduler"]["stream_days"]:
+            return await ctx.respond(
+                "Unable to schedule next stream, stream days is empty. Use /set_stream_days to add days"
+            )
+
+        dt = self.get_next_stream_datetime()
+
+        await self.build_schedule(int(dt.timestamp()))
+
+        await ctx.respond("Scheduling stream")
 
     # Discord Events
     @commands.Cog.listener()
