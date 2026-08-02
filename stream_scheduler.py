@@ -406,7 +406,23 @@ class StreamScheduler(commands.Cog):
         )
         return games_selection
 
-    async def cancel_stream(self): ...
+    async def cancel_stream(self):
+        stream_plan = load_json("stream_plan.json")
+
+        for segment, data in stream_plan.items():
+            if segment.startswith("segment"):
+
+                if data["segment_id"] == None:
+                    return "failed"
+
+                await self.twitch_client.delete_channel_stream_schedule_segment(
+                    broadcaster_id=self.broadcaster.id,
+                    stream_segment_id=data["segment_id"],
+                )
+
+        self.make_empty_schedule()
+
+        return "complete"
 
     def make_empty_schedule(self):
         default_stream_plan = {
@@ -1400,6 +1416,20 @@ class StreamScheduler(commands.Cog):
 
         await ctx.respond(
             f"The scheduled stream will go live at\n<t:{int(date_time.timestamp())}:F>"
+        )
+
+    @commands.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def clear_schedule(self, ctx: discord.ApplicationContext):
+        await ctx.defer()
+
+        result = await self.cancel_stream()
+
+        if result == "failed":
+            return await ctx.respond("No scheduled segments to clear")
+
+        await ctx.respond(
+            "Your stream plan has been wipped and the matching Twitch schedule segments have been removed"
         )
 
     # Informatino Displays
