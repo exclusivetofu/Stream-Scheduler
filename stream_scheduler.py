@@ -125,6 +125,8 @@ DEFAULT_SCHEDULER_CONFIG = {
         "stream_days": {},
         "save_schedules": False,
         "obs_intergration": {"ip_address": None, "port": 4455, "password": None},
+        "warning_minutes": 15,
+        "segment_ending_warning": True,
     }
 }
 
@@ -157,6 +159,9 @@ class StreamScheduler(commands.Cog):
         self.chat_instance = None
 
         self.is_live = False
+
+        self.segment_started_at = None
+        self.warning_sent = False
 
     def twitch_setup(self):
         print("There is no Twitch data in config file, making new data.\n")
@@ -401,6 +406,8 @@ class StreamScheduler(commands.Cog):
         )
         return games_selection
 
+    async def cancel_stream(self): ...
+
     def make_empty_schedule(self):
         default_stream_plan = {
             "time": None,
@@ -615,6 +622,13 @@ class StreamScheduler(commands.Cog):
         if not self.is_live:
             return await cmd.reply("Streamer not live")
 
+        if self.config["scheduler"]["segment_ending_warning"]:
+            self.warning_sent = False
+            self.segment_started_at = datetime.now()
+
+            if not self.segment_timer.is_running():
+                self.segment_timer.start()
+
         if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
             return await cmd.reply("You need to be a mod to use this command")
         if cmd.parameter:
@@ -627,6 +641,13 @@ class StreamScheduler(commands.Cog):
     async def change_scheduler_position(self, cmd: ChatCommand):
         if not self.is_live:
             return await cmd.reply("Streamer not live")
+
+        if self.config["scheduler"]["segment_ending_warning"]:
+            self.warning_sent = False
+            self.segment_started_at = datetime.now()
+
+            if not self.segment_timer.is_running():
+                self.segment_timer.start()
 
         if not cmd.user.mod and cmd.user.id != self.broadcaster.id:
             return await cmd.reply("You need to be a mod to use this command")
@@ -1036,6 +1057,25 @@ class StreamScheduler(commands.Cog):
         save_json("config.json", self.config)
 
         await ctx.respond("Config Updated")
+
+    @discord.slash_command()
+    @discord.default_permissions(administrator=True)
+    async def set_segment_ending_alert(
+        self,
+        ctx: discord.ApplicationContext,
+        enabled=discord.commands.Option(bool, required=True, choices=[True, False]),
+        time_remaining=discord.commands.Option(int, required=False),
+    ):
+        await ctx.defer()
+
+        self.config["scheduler"]["segment_ending_warning"] = enabled
+
+        if time_remaining is not None:
+            self.config["scheduler"]["warning_minutes"] = time_remaining
+
+        save_json("config.json")
+
+        await ctx.respond("Config updated")
 
     @commands.slash_command()
     @discord.default_permissions(administrator=True)
@@ -1607,9 +1647,16 @@ class StreamScheduler(commands.Cog):
             if currently_live:
 
                 if self.config["scheduler"]["send_live_alert"]:
-                    await self.blast_off()
+                    await self.set_schedule_position(1)
 
-                await self.set_schedule_position(1)
+                    await self.blastoff()
+
+                    if self.config["scheduler"]["segment_ending_warning"]:
+                        self.warning_sent = False
+                        self.segment_started_at = datetime.now()
+
+                        if not self.segment_timer.is_running():
+                            self.segment_timer.start()
 
                 if (
                     self.config["scheduler"]["obs_intergration"]["ip_address"]
@@ -1686,3 +1733,32 @@ class StreamScheduler(commands.Cog):
                     "If you would like stream to be automatically scheduled after each broadcast, use /set_stream_days to add days to the scheduler\n"
                     "then use /set_auto_schedule_nearest and set it to true."
                 )
+
+    @tasks.loop(seconds=10)
+    async def segment_timer(self):
+        if not self.is_live:
+            return
+
+        stream_plan = load_json("stream_plan.json")
+
+        position = stream_plan["schedule_position"]
+
+        started = self.segment_started_at
+
+        elapsed = datetime.now() - started
+
+        remaining = (
+            timedelta(minutes=stream_plan[f"segment{position}"]["duration"]) - elapsed
+        )
+
+        if (
+            remaining.total_seconds()
+            <= self.config["scheduler"]["warning_minutes"] * 60
+            and not self.warning_sent
+        ):
+            self.warning_sent = True
+            await self.send_schedule_alert(...)
+
+        if remaining.total_seconds() <= 0:
+            await self.send_schedule_alert(...)
+            self.segment_timer.stop()
