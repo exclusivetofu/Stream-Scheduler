@@ -539,6 +539,12 @@ class StreamScheduler(commands.Cog):
 
             save_json("stream_plan.json", stream_plan)
 
+            if self.obs_client:
+                status = self.obs_client.get_record_status()
+
+                if status.output_active:
+                    self.set_segment_timecode()
+
             return f'Stream information updated\nTitle: {stream_plan[f"segment{position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{position}"]["category"]]["game_name"]}'
 
         save_json("stream_plan.json", stream_plan)
