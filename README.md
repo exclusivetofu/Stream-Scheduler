@@ -1,19 +1,13 @@
 # Stream Scheduler
 
-Requirements python 3.11.x
+🚧 This project is currently being cleaned up and documented.
 
-Requests:
-pip install requests
+This repository contains a Discord/Twitch stream scheduling system that integrates with:
+- Discord (Pycord)
+- Twitch API
+- OBS WebSockets
+- JSON-based persistence
 
-Pycord:
-pip install py-cord
+Documentation, installation instructions, and examples are coming soon.
 
-https://pycord.dev
-
-twitchAPI:
-pip install twitchAPI
-
-
-https://pytwitchapi.dev/en/stable/
-
-A Pycord cog for planning Twitch streams using viewer suggestions, scheduling rules, and Twitch categories.
+Stay tuned!
