@@ -441,6 +441,7 @@ class StreamScheduler(commands.Cog):
                     "duration": None,
                     "segment_id": None,
                     "run_ad_after_segment": True,
+                    "scheduled_start_time": None,
                 }
             }
 
@@ -474,6 +475,9 @@ class StreamScheduler(commands.Cog):
                 "default_segment_duration"
             ]
             stream_plan[f"segment{segment}"]["run_ad_after_segment"] = True
+            stream_plan[f"segment{segment}"]["scheduled_start_time"] = int(
+                stream_datetime.timestamp()
+            )
 
             await self.twitch_client.create_channel_stream_schedule_segment(
                 broadcaster_id=self.broadcaster.id,
@@ -1787,8 +1791,19 @@ class StreamScheduler(commands.Cog):
             and not self.warning_sent
         ):
             self.warning_sent = True
-            await self.send_schedule_alert(...)
+
+            channel = self.discord_client.get_channel(
+                self.config["scheduler"]["setup_channel"]
+            )
+            await channel.send("15 Minutes remaining in segment")
 
         if remaining.total_seconds() <= 0:
-            await self.send_schedule_alert(...)
+
+            channel = self.discord_client.get_channel(
+                self.config["scheduler"]["setup_channel"]
+            )
+            await channel.send(
+                "Segment is scheduled to end now.\nConsider wrapping up current task and advancing the schedule with !as in your Twitch chat"
+            )
+
             self.segment_timer.stop()
