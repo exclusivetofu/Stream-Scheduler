@@ -633,7 +633,7 @@ class StreamScheduler(commands.Cog):
                     return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
-        return f'Stream information updated\nTitle: {stream_plan[f"segment{schedule_position}"]["title"]} Category:{saved_categories[stream_plan[f"segment{schedule_position}"]["category"]]["game_name"]}'
+        return f'Stream information updated\nTitle: {stream_plan[f"segment{stream_plan['schedule_position']}"]["title"]} Category:{saved_categories[stream_plan[f"segment{stream_plan['schedule_position']}"]["category"]]["game_name"]}'
 
     def get_next_stream_datetime(self) -> datetime:
         now = datetime.now()
