@@ -127,6 +127,7 @@ DEFAULT_SCHEDULER_CONFIG = {
         "obs_intergration": {"ip_address": None, "port": 4455, "password": None},
         "warning_minutes": 15,
         "segment_ending_warning": True,
+        "segment_start_alert": True,
     }
 }
 
@@ -551,17 +552,41 @@ class StreamScheduler(commands.Cog):
 
     async def incremnt_schedule_position(self, ad_length: int | None = None) -> str:
         stream_plan = load_json("stream_plan.json")
-        stream_plan["schedule_position"] += 1
-        schedule_position = stream_plan["schedule_position"]
         saved_categories = load_json("saved_categories.json")
 
-        if schedule_position > self.config["scheduler"]["stream_segments"]:
+        if stream_plan["schedule_position"] >= self.config["scheduler"]["stream_segments"]:
             return "You have reached the end of the stream schedule"
+
+        stream_plan["schedule_position"] += 1
+
+        if self.confg["scheduler"]["segment_start_alert"]:
+            channel = self.discord_client.get_channel(
+                self.config["scheduler"]["alerts_channel"]
+            )
+
+            game_data = await first(self.twitch_client.get_games(game_ids=[stream_plan[f"segment{stream_plan["schedule_position"]}"]["category"]]))
+
+            embed = discord.Embed(title="New Segment Started")
+            embed.add_field(
+                name="Title of Stream",
+                value=stream_plan[f"segment{stream_plan["schedule_position"]}"]["title"],
+            )
+            embed.add_field(name="Game Name", value=game_data.name, inline=False)
+            embed.add_field(
+                name="Duration", value=f"{stream_plan[f'segment{stream_plan['schedule_position']}']['duration']} minutes"
+            )
+            embed.set_image(
+                url=game_data.box_art_url.replace("{width}", "300").replace(
+                    "{height}", "400"
+                )
+            )
+
+            await channel.send()
 
         await self.twitch_client.modify_channel_information(
             self.broadcaster.id,
-            game_id=stream_plan[f"segment{schedule_position}"]["category"],
-            title=stream_plan[f"segment{schedule_position}"]["title"],
+            game_id=stream_plan[f"segment{stream_plan['schedule_position']}"]["category"],
+            title=stream_plan[f"segment{stream_plan['schedule_position']}"]["title"],
         )
 
         save_json("stream_plan.json", stream_plan)
