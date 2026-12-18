@@ -17,6 +17,7 @@ from tzlocal import get_localzone
 from pathlib import Path
 import requests
 import random
+import asyncio
 import json
 import time
 import sys
@@ -163,6 +164,14 @@ class StreamScheduler(commands.Cog):
 
         self.segment_started_at = None
         self.warning_sent = False
+
+        self.segment_embed = None
+
+        self.stream_finished = True
+
+        self.stream_end_task = None
+
+        self.started_live_check = False
 
     def twitch_setup(self):
         print("There is no Twitch data in config file, making new data.\n")
@@ -554,38 +563,52 @@ class StreamScheduler(commands.Cog):
         stream_plan = load_json("stream_plan.json")
         saved_categories = load_json("saved_categories.json")
 
-        if stream_plan["schedule_position"] >= self.config["scheduler"]["stream_segments"]:
+        if (
+            stream_plan["schedule_position"]
+            >= self.config["scheduler"]["stream_segments"]
+        ):
             return "You have reached the end of the stream schedule"
 
         stream_plan["schedule_position"] += 1
 
-        if self.confg["scheduler"]["segment_start_alert"]:
-            channel = self.discord_client.get_channel(
-                self.config["scheduler"]["alerts_channel"]
+        if self.config["scheduler"]["segment_start_alert"]:
+
+            game_data = await first(
+                self.twitch_client.get_games(
+                    game_ids=[
+                        stream_plan[f"segment{stream_plan['schedule_position']}"][
+                            "category"
+                        ]
+                    ]
+                )
             )
 
-            game_data = await first(self.twitch_client.get_games(game_ids=[stream_plan[f"segment{stream_plan["schedule_position"]}"]["category"]]))
-
-            embed = discord.Embed(title="New Segment Started")
-            embed.add_field(
+            self.segment_embed = discord.Embed(title="New Segment Started")
+            self.segment_embed.add_field(
                 name="Title of Stream",
-                value=stream_plan[f"segment{stream_plan["schedule_position"]}"]["title"],
+                value=stream_plan[f"segment{stream_plan['schedule_position']}"][
+                    "title"
+                ],
             )
-            embed.add_field(name="Game Name", value=game_data.name, inline=False)
-            embed.add_field(
-                name="Duration", value=f"{stream_plan[f'segment{stream_plan['schedule_position']}']['duration']} minutes"
+            self.segment_embed.add_field(
+                name="Game Name", value=game_data.name, inline=False
             )
-            embed.set_image(
+            self.segment_embed.set_image(
                 url=game_data.box_art_url.replace("{width}", "300").replace(
                     "{height}", "400"
                 )
             )
 
-            await channel.send()
+            asyncio.run_coroutine_threadsafe(
+                self.send_segment_alert(),
+                self.discord_client.loop,
+            )
 
         await self.twitch_client.modify_channel_information(
             self.broadcaster.id,
-            game_id=stream_plan[f"segment{stream_plan['schedule_position']}"]["category"],
+            game_id=stream_plan[f"segment{stream_plan['schedule_position']}"][
+                "category"
+            ],
             title=stream_plan[f"segment{stream_plan['schedule_position']}"]["title"],
         )
 
@@ -633,7 +656,13 @@ class StreamScheduler(commands.Cog):
                     return "Advancing Schedule\nBot is not allowed to run ads. Use /set_run_ads in discord to change this"
             else:
                 return "Streamer is not live"
-        return f'Stream information updated\nTitle: {stream_plan[f"segment{stream_plan['schedule_position']}"]["title"]} Category:{saved_categories[stream_plan[f"segment{stream_plan['schedule_position']}"]["category"]]["game_name"]}'
+        segment = f"segment{stream_plan['schedule_position']}"
+
+        return (
+            f"Stream information updated\n"
+            f"Title: {stream_plan[segment]['title']} "
+            f"Category: {saved_categories[stream_plan[segment]['category']]['game_name']}"
+        )
 
     def get_next_stream_datetime(self) -> datetime:
         now = datetime.now()
@@ -1695,11 +1724,17 @@ class StreamScheduler(commands.Cog):
 
         await self.twitch_login()
 
-        self.live_check.start()
+        if self.started_live_check:
+            pass
+        else:
+            self.live_check.start()
 
     # Background Task Loops
     @tasks.loop(seconds=5)
     async def live_check(self):
+        self.started_live_check = True
+        # Put this in a try except
+
         stream_data = await first(
             self.twitch_client.get_streams(user_id=[self.broadcaster.id])
         )
@@ -1710,6 +1745,10 @@ class StreamScheduler(commands.Cog):
             self.is_live = currently_live
 
             if currently_live:
+
+                if self.stream_end_task:
+                    self.stream_end_task.cancel()
+                    self.stream_end_task = None
 
                 if self.config["scheduler"]["send_live_alert"]:
                     await self.set_schedule_position(1)
@@ -1745,58 +1784,14 @@ class StreamScheduler(commands.Cog):
                             self.config["scheduler"]["setup_channel"]
                         )
                         await channel.send(
-                            "OOS intergration is enabled but a recording is not in progress.\n"
-                            "To save timecodes to stream plan file, restart stream while recording or enable Automatically record when streaming in OBS settings."
+                            "OBS integration is enabled but a recording is not in progress.\n"
+                            "To save timecodes to stream plan file next time, stream while recording or enable Automatically record when streaming in OBS settings."
                         )
 
             else:
-                channel = self.discord_client.get_channel(
-                    self.config["scheduler"]["setup_channel"]
-                )
-
-                await self.set_schedule_position(None)
-
-                if self.obs_client is not None:
-                    self.obs_client.disconnect()
-                    self.obs_client = None
-
-                stream_plan = load_json("stream_plan.json")
-
-                if self.config["scheduler"]["save_schedules"]:
-                    now = datetime.now()
-
-                    past_streams_path = Path("data/past_streams")
-                    past_streams_path.mkdir(exist_ok=True)
-
-                    with open(
-                        f"data/past_streams/{now.year}-{now.month}-{now.day}.json", "w"
-                    ) as file:
-                        json.dump(stream_plan, file, indent=4)
-
-                    file = discord.File(
-                        f"data/past_streams/{now.year}-{now.month}-{now.day}.json"
-                    )
-
-                    await channel.send(
-                        content="Here is the saved stream plan file", file=file
-                    )
-
-                if self.config["scheduler"]["auto_schedule_nearest"]:
-                    if not self.config["scheduler"]["stream_days"]:
-                        return await channel.send(
-                            "No days configured in the scheduler\n"
-                            "Use /set_stream_days to add days"
-                        )
-
-                    dt = self.get_next_stream_datetime()
-                    return await self.build_schedule(int(dt.timestamp()))
-
-                await channel.send(
-                    "Stream finished.\n"
-                    "If you have used /set_stream_days to add days to the scheduler, you can use /schedule_next_stream to schedule the next stream.\n"
-                    "You can also use /trigger_build_schedule to manually schedule your next stream\n"
-                    "If you would like stream to be automatically scheduled after each broadcast, use /set_stream_days to add days to the scheduler\n"
-                    "then use /set_auto_schedule_nearest and set it to true."
+                self.stream_end_task = asyncio.run_coroutine_threadsafe(
+                    self.finish_broadcast(),
+                    self.discord_client.loop,
                 )
 
     @tasks.loop(seconds=10)
@@ -1838,3 +1833,70 @@ class StreamScheduler(commands.Cog):
             )
 
             self.segment_timer.stop()
+
+    async def send_segment_alert(self):
+        channel = self.discord_client.get_channel(
+            self.config["scheduler"]["alerts_channel"]
+        )
+
+        if channel is None:
+            print("Segment alert channel not found")
+            return
+
+        await channel.send(
+            "@everyone",
+            embed=self.segment_embed,
+            allowed_mentions=discord.AllowedMentions(everyone=True),
+        )
+
+    async def finish_broadcast(self):
+        await asyncio.sleep(300)
+
+        channel = self.discord_client.get_channel(
+            self.config["scheduler"]["setup_channel"]
+        )
+
+        await self.set_schedule_position(None)
+
+        if self.obs_client is not None:
+            self.obs_client.disconnect()
+            self.obs_client = None
+
+        stream_plan = load_json("stream_plan.json")
+
+        if self.config["scheduler"]["save_schedules"]:
+            now = datetime.now()
+
+            past_streams_path = Path("data/past_streams")
+            past_streams_path.mkdir(exist_ok=True)
+
+            with open(
+                f"data/past_streams/{now.year}-{now.month}-{now.day}.json", "w"
+            ) as file:
+                json.dump(stream_plan, file, indent=4)
+
+            file = discord.File(
+                f"data/past_streams/{now.year}-{now.month}-{now.day}.json"
+            )
+
+            await channel.send(content="Here is the saved stream plan file", file=file)
+
+        if self.config["scheduler"]["auto_schedule_nearest"]:
+            if not self.config["scheduler"]["stream_days"]:
+                return await channel.send(
+                    "No days configured in the scheduler\n"
+                    "Use /set_stream_days to add days"
+                )
+
+            dt = self.get_next_stream_datetime()
+            return await self.build_schedule(int(dt.timestamp()))
+
+        self.stream_finished = True
+
+        await channel.send(
+            "Stream finished.\n"
+            "If you have used /set_stream_days to add days to the scheduler, you can use /schedule_next_stream to schedule the next stream.\n"
+            "You can also use /trigger_build_schedule to manually schedule your next stream\n"
+            "If you would like stream to be automatically scheduled after each broadcast, use /set_stream_days to add days to the scheduler\n"
+            "then use /set_auto_schedule_nearest and set it to true."
+        )
